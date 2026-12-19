@@ -49,8 +49,11 @@ function cooldownResult(until: string): ApiResult {
   };
 }
 
-async function flexErrorResult(ctx: ApiContext, err: FlexApiError): Promise<ApiResult> {
+async function flexErrorResult(ctx: ApiContext, err: FlexApiError, queryId: string): Promise<ApiResult> {
   if (err.code === "1025") {
+    if (queryId !== ctx.config.flexQueryId) {
+      return { status: 429, body: { error: "原查询受到限流，当前查询已切换", code: err.code } };
+    }
     const until = new Date(Date.now() + COOLDOWN_MS).toISOString();
     await ctx.repo.setSetting(COOLDOWN_SETTING_KEY, until);
     return cooldownResult(until);
@@ -207,17 +210,18 @@ export async function handleImportXml(ctx: ApiContext, xmlInput: unknown): Promi
 export async function handleSyncFlex(ctx: ApiContext): Promise<ApiResult> {
   const cooling = await activeCooldownUntil(ctx);
   if (cooling) return cooldownResult(cooling);
+  const { flexQueryId: queryId } = ctx.config;
   try {
     const xmlBuffer = ctx.flexFetch
       ? await ctx.flexFetch()
       : await fetchFlexStatement({
           token: ctx.config.flexToken,
-          queryId: ctx.config.flexQueryId,
+          queryId,
         });
     const summary = await ctx.repo.importFlexXml(xmlBuffer, "flex_api");
     return { status: 200, body: summary };
   } catch (err) {
-    if (err instanceof FlexApiError) return flexErrorResult(ctx, err);
+    if (err instanceof FlexApiError) return flexErrorResult(ctx, err, queryId);
     if (err instanceof FlexParseError) {
       return { status: 502, body: { error: err.message } };
     }
@@ -232,21 +236,31 @@ function upsertEnvVar(content: string, key: string, value: string): string {
   return content + (content === "" || content.endsWith("\n") ? "" : "\n") + line + "\n";
 }
 
-export function handleSaveFlexCredentials(ctx: ApiContext, body: unknown): ApiResult {
+export async function handleSaveFlexCredentials(ctx: ApiContext, body: unknown): Promise<ApiResult> {
   const b = (body ?? {}) as { token?: unknown; queryId?: unknown };
   const token = typeof b.token === "string" ? b.token.trim() : "";
   const queryId = typeof b.queryId === "string" ? b.queryId.trim() : "";
   if (!/^[A-Za-z0-9]+$/.test(token) || !/^\d+$/.test(queryId)) {
     return { status: 400, body: { error: "Token 须为字母数字，Query ID 须为纯数字" } };
   }
+  const changed = queryId !== ctx.config.flexQueryId;
+  const flexCooldownUntil = changed ? null : await activeCooldownUntil(ctx);
+  const existing = ctx.envPath && fs.existsSync(ctx.envPath) ? fs.readFileSync(ctx.envPath, "utf8") : "";
   if (ctx.envPath) {
-    const existing = fs.existsSync(ctx.envPath) ? fs.readFileSync(ctx.envPath, "utf8") : "";
     let next = upsertEnvVar(existing, "IBKR_FLEX_TOKEN", token);
     next = upsertEnvVar(next, "IBKR_FLEX_QUERY_ID", queryId);
     fs.writeFileSync(ctx.envPath, next, { mode: 0o600 });
   }
+  if (changed) {
+    try {
+      await ctx.repo.setSetting(COOLDOWN_SETTING_KEY, "");
+    } catch {
+      if (ctx.envPath) fs.writeFileSync(ctx.envPath, existing, { mode: 0o600 });
+      return { status: 500, body: { error: "重置冷却失败，请重试" } };
+    }
+  }
   ctx.config = { ...ctx.config, flexToken: token, flexQueryId: queryId };
-  return { status: 200, body: { ok: true } };
+  return { status: 200, body: { ok: true, flexCooldownUntil } };
 }
 
 function extractXml(xmlInput: unknown): string | null {
@@ -275,15 +289,16 @@ export async function handlePreviewXml(ctx: ApiContext, xmlInput: unknown): Prom
 export async function handlePreviewFlexSync(ctx: ApiContext): Promise<ApiResult> {
   const cooling = await activeCooldownUntil(ctx);
   if (cooling) return cooldownResult(cooling);
+  const { flexQueryId: queryId } = ctx.config;
   try {
     const buffer = ctx.flexFetch
       ? await ctx.flexFetch()
-      : await fetchFlexStatement({ token: ctx.config.flexToken, queryId: ctx.config.flexQueryId });
+      : await fetchFlexStatement({ token: ctx.config.flexToken, queryId });
     const preview = await ctx.repo.previewFlexXml(buffer);
     const pendingId = stagePending(ctx, buffer, "flex_api");
     return { status: 200, body: { pendingId, preview } };
   } catch (err) {
-    if (err instanceof FlexApiError) return flexErrorResult(ctx, err);
+    if (err instanceof FlexApiError) return flexErrorResult(ctx, err, queryId);
     if (err instanceof FlexParseError) return { status: 502, body: { error: err.message } };
     throw err;
   }

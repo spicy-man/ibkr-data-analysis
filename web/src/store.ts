@@ -61,6 +61,7 @@ function emit(): void {
   }
 }
 
+let credentialRevision = 0;
 let cooldownTimer: ReturnType<typeof setTimeout> | undefined;
 
 function patch(partial: Partial<DashboardState>): void {
@@ -111,14 +112,17 @@ export const dashboardStore = {
   async loadInitial(): Promise<void> {
     patch({ loading: true, error: null });
     try {
+      const revision = credentialRevision;
       const [health, settings] = await Promise.all([
         fetchJson<{ hasFlexCredentials: boolean; flexCooldownUntil: string | null }>("/api/health"),
         fetchJson<{ cutoffDate: string | null }>("/api/settings"),
       ]);
       const cutoffDate = settings.cutoffDate ?? "";
       patch({
-        hasFlexCredentials: health.hasFlexCredentials,
-        flexCooldownUntil: health.flexCooldownUntil,
+        ...(revision === credentialRevision && {
+          hasFlexCredentials: health.hasFlexCredentials,
+          flexCooldownUntil: health.flexCooldownUntil,
+        }),
         cutoffDate,
       });
       await this.refreshData(cutoffDate);
@@ -257,12 +261,13 @@ export const dashboardStore = {
 
   async saveFlexCredentials(token: string, queryId: string): Promise<boolean> {
     try {
-      await fetchJson("/api/settings/flex-credentials", {
+      const { flexCooldownUntil } = await fetchJson<{ flexCooldownUntil: string | null }>("/api/settings/flex-credentials", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token, queryId }),
       });
-      patch({ hasFlexCredentials: true, error: null, notice: "Flex 凭证已保存到本地 .env" });
+      credentialRevision++;
+      patch({ hasFlexCredentials: true, flexCooldownUntil, error: null, notice: "Flex 凭证已保存到本地 .env" });
       return true;
     } catch (err) {
       patch({ error: err instanceof Error ? err.message : "保存失败" });
@@ -285,12 +290,17 @@ export const dashboardStore = {
         ],
       });
     } catch (err) {
+      const revision = credentialRevision;
       let flexCooldownUntil = state.flexCooldownUntil;
       try {
         const health = await fetchJson<{ flexCooldownUntil: string | null }>("/api/health");
         flexCooldownUntil = health.flexCooldownUntil;
       } catch {
         // 健康检查失败时保留原冷却状态。
+      }
+      if (revision !== credentialRevision) {
+        patch({ syncing: false });
+        return;
       }
       patch({
         syncing: false,
