@@ -1,5 +1,7 @@
 # IBKR 持仓与真实摊薄成本分析器
 
+Family Fund 独立孵化的投资分析子项目。参见[集成计划](docs/INTEGRATION.md)和[开发规范](AGENTS.md)。
+
 完全运行在本地的 IBKR 美股（USD）多子账号合并持仓与真实摊薄成本分析工具，基于 **Node.js 24 + TypeScript + Express + React（禁用 `useEffect`）** 构建。
 
 ## 核心原则
