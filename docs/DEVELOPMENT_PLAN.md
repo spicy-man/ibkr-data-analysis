@@ -17,10 +17,11 @@
 
 ## 2. 核心架构与数据模型设计
 
-### 2.1 技术选型
-- **后端与计算引擎**：Python 3.11+、FastAPI、SQLite3、`decimal.Decimal`、Pydantic v2。
-- **前端仪表盘**：React + TypeScript + Vite（构建为静态资源由本地 FastAPI 托管，或开发期代理，严格监听 `127.0.0.1`）。
-- **质量与自动化**：`pytest`、`ruff`、`mypy`、自定义隐私门禁脚本 `scripts/check_no_sensitive_data.py`、GitHub Actions CI。
+### 2.1 技术选型（已迁移至 Node.js 全栈）
+- **后端与计算引擎**：Node.js 24、TypeScript、Express 5、`node:sqlite`（`DatabaseSync`）、`BigInt` 定点数（`server/src/money.ts`，`SCALE = 8`）。
+- **前端仪表盘**：React 19 + TypeScript + Vite（严格禁用 `useEffect` / `useLayoutEffect`，使用外部 store + `useSyncExternalStore`；构建为 `web/dist/` 由 Express 托管，严格监听 `127.0.0.1`）。
+- **质量与自动化**：`node --test`、隐私与 `useEffect` 门禁脚本 `scripts/check-no-sensitive-data.mjs`、`tsc --noEmit`、GitHub Actions CI。
+- **一键启动器**：`start-macos.command`（macOS）与 `start-windows.bat`（Windows）。
 
 ### 2.2 底层标的聚合与摊薄公式
 针对同一 `underlying_conid`（合并 U1 + U2）及用户设定的 `cutoff_date`（仅统计 `event_date >= cutoff_date` 的记录）：

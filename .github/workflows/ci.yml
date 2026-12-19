@@ -17,9 +17,19 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
 
       - name: Run privacy and React useEffect guard
         run: node scripts/check-no-sensitive-data.mjs
+
+      - name: Typecheck server and web
+        run: npm run typecheck
+
+      - name: Build web dashboard
+        run: npm run build:web
 
       - name: Run Node.js core tests
         run: node --test server/test/*.test.ts
