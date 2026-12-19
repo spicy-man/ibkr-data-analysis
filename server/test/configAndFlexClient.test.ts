@@ -35,7 +35,7 @@ test("fetchFlexStatement completes two-step SendRequest + GetStatement with retr
     const url = String(input);
     callIndex += 1;
     if (callIndex === 1) {
-      assert.match(url, /FlexStatementService\.SendRequest/);
+      assert.equal(new URL(url).pathname, "/AccountManagement/FlexWebService/SendRequest");
       return new Response(
         `<FlexStatementResponse>
            <Status>Success</Status>
@@ -74,31 +74,82 @@ test("fetchFlexStatement completes two-step SendRequest + GetStatement with retr
   assert.ok(buffer.toString("utf8").includes("<FlexQueryResponse"));
 });
 
-test("fetchFlexStatement rejects missing credentials and non-IBKR download URLs", async () => {
-  await assert.rejects(
-    () => fetchFlexStatement({ token: "your_flex_token_here", queryId: "123" }),
-    FlexApiError,
-  );
+const success = "<Status>Success</Status><ReferenceCode>ref+1</ReferenceCode>";
 
-  const badUrlFetch: typeof fetch = async () =>
-    new Response(
-      `<FlexStatementResponse>
-         <Status>Success</Status>
-         <ReferenceCode>REF1</ReferenceCode>
-         <Url>https://evil.example/steal</Url>
-       </FlexStatementResponse>`,
-      { status: 200 },
-    );
+test("missing credentials or reference stop before download", async () => {
+  await assert.rejects(fetchFlexStatement({ token: "", queryId: "test" }), FlexApiError);
+  await assert.rejects(fetchFlexStatement({
+    token: "fake", queryId: "test",
+    fetchImpl: async () => new Response("<Status>Success</Status>"),
+  }), /missing ReferenceCode/);
+});
 
-  await assert.rejects(
-    () =>
-      fetchFlexStatement({
-        token: "synthetic-token",
-        queryId: "synthetic-query",
-        fetchImpl: badUrlFetch,
-      }),
-    /unexpected non-IBKR/,
-  );
+test("fixed endpoints ignore missing or untrusted Url and poll the same reference", async () => {
+  for (const urlTag of ["", "<Url>https://evil.example/steal</Url>",
+    "<Url>https://ndcdyn.interactivebrokers.com/other</Url>"]) {
+    const replies = [
+      success + urlTag,
+      "<Status>Warn</Status><ErrorCode>1019</ErrorCode>",
+      "<Status>StatementGenerating</Status>",
+      "<ErrorMessage>Statement generation in progress</ErrorMessage>",
+      fs.readFileSync(FIXTURE_XML, "utf8"),
+    ];
+    const calls: { url: URL; init?: RequestInit }[] = [];
+    const result = await fetchFlexStatement({
+      token: "fake+token", queryId: "query", sleepImpl: async () => {},
+      fetchImpl: async (input, init) => {
+        calls.push({ url: new URL(String(input)), init });
+        return new Response(replies.shift());
+      },
+    });
+    assert.deepEqual(result, fs.readFileSync(FIXTURE_XML));
+    assert.equal(calls.length, 5);
+    calls.forEach(({ url, init }, i) => {
+      assert.equal(url.origin, "https://ndcdyn.interactivebrokers.com");
+      assert.equal(url.pathname, "/AccountManagement/FlexWebService/" + (i ? "GetStatement" : "SendRequest"));
+      assert.equal(url.searchParams.get("q"), i ? "ref+1" : "query");
+      assert.equal(url.searchParams.get("t"), "fake+token");
+      assert.equal(url.searchParams.get("v"), "3");
+      assert.equal(init?.redirect, "error");
+      assert.ok(init?.signal);
+    });
+  }
+});
+
+test("terminal errors, timeout and invalid formats stop without leaking response details", async () => {
+  for (const [reply, expected] of [
+    ["<Status>StatementGenerating</Status><ErrorCode>1025</ErrorCode><ErrorMessage>secret</ErrorMessage>", /1025/],
+    ["<ErrorCode>1012</ErrorCode><ErrorMessage>secret</ErrorMessage>", /1012/],
+    ["secret,csv", /XML/],
+    [new Error("secret"), /网络/],
+    [new DOMException("secret", "TimeoutError"), /超时/],
+  ] as const) {
+    let calls = 0;
+    await assert.rejects(fetchFlexStatement({
+      token: "secret", queryId: "query", sleepImpl: async () => {},
+      fetchImpl: async () => {
+        if (++calls === 1) return new Response(success);
+        if (typeof reply !== "string") throw reply;
+        return new Response(reply);
+      },
+    }), (err: unknown) => {
+      assert.ok(err instanceof FlexApiError);
+      assert.match(err.message, expected);
+      assert.doesNotMatch(err.message, /secret/);
+      if (expected.source === "1025") assert.equal(err.code, "1025");
+      return true;
+    });
+    assert.equal(calls, 2);
+  }
+});
+
+test("pending reports stop after the configured retries", async () => {
+  let calls = 0;
+  await assert.rejects(fetchFlexStatement({
+    token: "fake", queryId: "query", maxPolls: 2, sleepImpl: async () => {},
+    fetchImpl: async () => new Response(++calls === 1 ? success : "<ErrorCode>1019</ErrorCode>"),
+  }), /等待报表超时/);
+  assert.equal(calls, 4);
 });
 
 test("fetchFlexStatement retries SendRequest on transient 1001", async () => {

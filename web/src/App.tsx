@@ -185,7 +185,7 @@ export function App() {
               void dashboardStore.syncFlex();
             }}
           >
-            {state.syncing ? "报表生成中，最多约 3 分钟…" : coolingUntil ? `冷却中（${coolingUntil} 后）` : "同步 Flex API"}
+            {state.syncing ? "正在请求报表，可能需要几分钟…" : coolingUntil ? `冷却中（${coolingUntil} 后）` : "同步 Flex API"}
           </button>
         </div>
       </header>

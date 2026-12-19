@@ -6,7 +6,7 @@ import type {
   PendingImportPreview,
   PortfolioSummary,
   SymbolLedgerEvent,
-} from "../../shared/src/types";
+} from "../../shared/src/types.js";
 
 export type ActiveTab = "open" | "closed" | "calendar" | "imports";
 
@@ -61,7 +61,16 @@ function emit(): void {
   }
 }
 
+let cooldownTimer: ReturnType<typeof setTimeout> | undefined;
+
 function patch(partial: Partial<DashboardState>): void {
+  if ("flexCooldownUntil" in partial) {
+    clearTimeout(cooldownTimer);
+    if (partial.flexCooldownUntil) {
+      const delay = Date.parse(partial.flexCooldownUntil) - Date.now();
+      cooldownTimer = setTimeout(() => patch({ flexCooldownUntil: null }), Math.max(0, delay));
+    }
+  }
   state = { ...state, ...partial };
   emit();
 }
