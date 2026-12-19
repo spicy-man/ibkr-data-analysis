@@ -1,6 +1,6 @@
 {
   "name": "ibkr-data-analysis",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Local-first IBKR multi-account (U1+U2) portfolio and diluted cost basis tracker (Node.js + Express + React)",
@@ -12,15 +12,23 @@
     "test:server": "node --test server/test/*.test.ts",
     "test": "npm run check:guard && npm run test:server",
     "dev:server": "node server/src/index.ts",
-    "typecheck": "tsc --noEmit",
-    "build:web": "vite build --config web/vite.config.ts"
+    "dev:web": "vite --config web/vite.config.ts",
+    "build:web": "vite build --config web/vite.config.ts",
+    "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
+    "import:local": "node server/src/cli.ts import data/*.xml"
   },
   "dependencies": {
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",
     "@types/node": "^24.0.0",
-    "typescript": "^5.8.0"
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.8.0",
+    "vite": "^6.2.0"
   }
 }

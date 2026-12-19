@@ -1,0 +1,379 @@
+import { useRef, useSyncExternalStore } from "react";
+import type { MergedPositionRow } from "../../shared/src/types";
+import { formatMoney, formatQty, formatSignedMoney, pnlClassName } from "./format";
+import { dashboardStore, type ActiveTab } from "./store";
+
+function PositionTable({
+  rows,
+  emptyText,
+  onSelect,
+}: {
+  rows: readonly MergedPositionRow[];
+  emptyText: string;
+  onSelect: (conid: string, symbol: string) => void;
+}) {
+  if (rows.length === 0) {
+    return <div className="empty-state">{emptyText}</div>;
+  }
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th className="left">标的 / 方向</th>
+            <th className="left">账号</th>
+            <th>合并股数</th>
+            <th>IBKR 账面成本</th>
+            <th>账面单价</th>
+            <th>现价</th>
+            <th>市值</th>
+            <th>正股已实现</th>
+            <th>期权已实现</th>
+            <th>净股息(含扣税)</th>
+            <th>净摊薄总额</th>
+            <th>真实摊薄单价</th>
+            <th>未实现盈亏</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const netDiv = String(Number(row.dividends) + Number(row.withholdingTax));
+            const dirClass =
+              row.direction === "LONG"
+                ? "badge badge-long"
+                : row.direction === "SHORT"
+                  ? "badge badge-short"
+                  : "badge";
+            return (
+              <tr
+                key={row.underlyingConid}
+                className="clickable"
+                onClick={() => onSelect(row.underlyingConid, row.underlyingSymbol)}
+              >
+                <td className="left symbol-cell">
+                  {row.underlyingSymbol}
+                  <span className={dirClass}>{row.direction}</span>
+                  {row.openOptions.length > 0 && (
+                    <span className="badge badge-opt">{row.openOptions.length} 期权腿</span>
+                  )}
+                </td>
+                <td className="left muted">{row.accounts.join(" + ")}</td>
+                <td>{formatQty(row.openQty)}</td>
+                <td>{formatMoney(row.bookCostTotal)}</td>
+                <td>{formatMoney(row.bookUnitCost)}</td>
+                <td>{formatMoney(row.markPrice)}</td>
+                <td>{formatMoney(row.marketValue)}</td>
+                <td className={pnlClassName(row.stockRealizedPnl)}>
+                  {formatSignedMoney(row.stockRealizedPnl)}
+                </td>
+                <td className={pnlClassName(row.optionRealizedPnl)}>
+                  {formatSignedMoney(row.optionRealizedPnl)}
+                </td>
+                <td className={pnlClassName(netDiv)}>{formatSignedMoney(netDiv)}</td>
+                <td className={pnlClassName(row.netDilutionOffset)}>
+                  {formatSignedMoney(row.netDilutionOffset)}
+                </td>
+                <td className={pnlClassName(row.dilutedUnitCost)}>
+                  <strong>{formatMoney(row.dilutedUnitCost)}</strong>
+                </td>
+                <td className={pnlClassName(row.unrealizedPnl)}>
+                  {formatSignedMoney(row.unrealizedPnl)}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function App() {
+  const state = useSyncExternalStore(dashboardStore.subscribe, dashboardStore.getSnapshot);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const portfolio = state.portfolio;
+
+  const tabs: ReadonlyArray<{ id: ActiveTab; label: string }> = [
+    { id: "open", label: `当前合并持仓 (${portfolio?.openPositions.length ?? 0})` },
+    { id: "closed", label: `已清仓 / 纯期权 (${portfolio?.closedOrOptionOnly.length ?? 0})` },
+    { id: "calendar", label: `日历流水 (${state.calendar.length})` },
+    { id: "imports", label: `导入记录 (${state.imports.length})` },
+  ];
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div>
+          <h1>IBKR 持仓与真实摊薄成本分析器</h1>
+          <p className="subtitle">
+            双子账号合并 · USD 美股 · 本地数据存储
+            {portfolio?.asOfDate ? ` · 最新持仓快照：${portfolio.asOfDate}` : ""}
+          </p>
+        </div>
+
+        <div className="toolbar">
+          <div className="control-group">
+            <label htmlFor="cutoff-date">起始计算日</label>
+            <input
+              id="cutoff-date"
+              type="date"
+              value={state.cutoffDate}
+              onChange={(e) => {
+                void dashboardStore.updateCutoffDate(e.target.value);
+              }}
+            />
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xml"
+            multiple
+            hidden
+            onChange={(e) => {
+              void dashboardStore.importXmlFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <button
+            className="btn"
+            disabled={state.importing}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {state.importing ? "导入中..." : "导入历史 XML"}
+          </button>
+
+          <button
+            className="btn btn-primary"
+            disabled={state.syncing || !state.hasFlexCredentials}
+            title={state.hasFlexCredentials ? "从 IBKR Flex 拉取最新报文" : "请先在本地 .env 配置 Flex 凭证"}
+            onClick={() => {
+              void dashboardStore.syncFlex();
+            }}
+          >
+            {state.syncing ? "同步中..." : "同步 Flex API"}
+          </button>
+        </div>
+      </header>
+
+      {state.error && (
+        <div className="banner banner-error">
+          <span>{state.error}</span>
+          <button className="btn" onClick={() => dashboardStore.clearNotice()}>
+            关闭
+          </button>
+        </div>
+      )}
+
+      {state.notice && (
+        <div className="banner banner-info">
+          <span>{state.notice}</span>
+          <button className="btn" onClick={() => dashboardStore.clearNotice()}>
+            关闭
+          </button>
+        </div>
+      )}
+
+      {portfolio && (
+        <section className="kpi-grid">
+          <div className="kpi-card">
+            <div className="kpi-label">在手账面总成本</div>
+            <div className="kpi-value">{formatMoney(portfolio.totalBookCost)}</div>
+            <div className="kpi-sub">市值 {formatMoney(portfolio.totalMarketValue)}</div>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-label">在手真实摊薄总成本</div>
+            <div className="kpi-value">{formatMoney(portfolio.totalDilutedCost)}</div>
+            <div className="kpi-sub">
+              {portfolio.cutoffDate ? `自 ${portfolio.cutoffDate} 起摊薄` : "全历史流水摊薄"}
+            </div>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-label">正股已实现盈亏</div>
+            <div className={`kpi-value ${pnlClassName(portfolio.totalStockRealizedPnl)}`}>
+              {formatSignedMoney(portfolio.totalStockRealizedPnl)}
+            </div>
+            <div className="kpi-sub">含已清仓标的</div>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-label">期权已实现盈亏</div>
+            <div className={`kpi-value ${pnlClassName(portfolio.totalOptionRealizedPnl)}`}>
+              {formatSignedMoney(portfolio.totalOptionRealizedPnl)}
+            </div>
+            <div className="kpi-sub">权利金已归集至底层标的</div>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-label">股息 / 预扣税</div>
+            <div className="kpi-value pos">{formatSignedMoney(portfolio.totalDividends)}</div>
+            <div className="kpi-sub neg">扣税 {formatSignedMoney(portfolio.totalWithholdingTax)}</div>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-label">账户级利息 / 费用</div>
+            <div className={`kpi-value ${pnlClassName(portfolio.accountLevelInterest)}`}>
+              {formatSignedMoney(portfolio.accountLevelInterest)}
+            </div>
+            <div className="kpi-sub">费用 {formatSignedMoney(portfolio.accountLevelFees)}（不摊入个股）</div>
+          </div>
+        </section>
+      )}
+
+      <nav className="tabs">
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            className={state.activeTab === tab.id ? "tab-btn active" : "tab-btn"}
+            onClick={() => dashboardStore.setTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
+      <section className="panel">
+        {state.loading && !portfolio ? (
+          <div className="empty-state">正在加载本地账本...</div>
+        ) : state.activeTab === "open" ? (
+          <PositionTable
+            rows={portfolio?.openPositions ?? []}
+            emptyText="暂无当前合并持仓，请先点击右上角「导入历史 XML」。"
+            onSelect={(conid, sym) => void dashboardStore.openLedger(conid, sym)}
+          />
+        ) : state.activeTab === "closed" ? (
+          <PositionTable
+            rows={portfolio?.closedOrOptionOnly ?? []}
+            emptyText="当前起始日之后没有已清仓或纯期权收益标的。"
+            onSelect={(conid, sym) => void dashboardStore.openLedger(conid, sym)}
+          />
+        ) : state.activeTab === "calendar" ? (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th className="left">日期</th>
+                  <th>成交笔数</th>
+                  <th>正股已实现</th>
+                  <th>期权已实现</th>
+                  <th>佣金(仅展示)</th>
+                  <th>股息</th>
+                  <th>预扣税</th>
+                  <th>利息/其他费</th>
+                  <th className="left">涉及标的</th>
+                </tr>
+              </thead>
+              <tbody>
+                {state.calendar.map((entry) => (
+                  <tr key={entry.eventDate}>
+                    <td className="left"><strong>{entry.eventDate}</strong></td>
+                    <td>{entry.tradeCount}</td>
+                    <td className={pnlClassName(entry.stockRealizedPnl)}>
+                      {formatSignedMoney(entry.stockRealizedPnl)}
+                    </td>
+                    <td className={pnlClassName(entry.optionRealizedPnl)}>
+                      {formatSignedMoney(entry.optionRealizedPnl)}
+                    </td>
+                    <td className="muted">{formatSignedMoney(entry.commissions)}</td>
+                    <td className={pnlClassName(entry.dividends)}>
+                      {formatSignedMoney(entry.dividends)}
+                    </td>
+                    <td className={pnlClassName(entry.withholdingTax)}>
+                      {formatSignedMoney(entry.withholdingTax)}
+                    </td>
+                    <td className={pnlClassName(entry.interest)}>
+                      {formatSignedMoney(String(Number(entry.interest) + Number(entry.otherFees)))}
+                    </td>
+                    <td className="left muted">{entry.symbols.join(", ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th className="left">导入 ID</th>
+                  <th className="left">来源</th>
+                  <th className="left">查询名称</th>
+                  <th className="left">日期区间</th>
+                  <th className="left">导入时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                {state.imports.map((imp) => (
+                  <tr key={imp.importId}>
+                    <td className="left">#{imp.importId}</td>
+                    <td className="left">{imp.sourceType}</td>
+                    <td className="left">{imp.queryName || "--"}</td>
+                    <td className="left">
+                      {imp.statementFrom ?? "--"} ~ {imp.statementTo ?? "--"}
+                    </td>
+                    <td className="left muted">{imp.importedAt.slice(0, 19).replace("T", " ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {state.selectedConid && (
+        <div className="drawer-backdrop" onClick={() => dashboardStore.closeLedger()}>
+          <aside className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-header">
+              <div>
+                <strong>{state.selectedSymbol} 摊薄明细追溯</strong>
+                <div className="subtitle">
+                  底层合约 {state.selectedConid}
+                  {state.cutoffDate ? ` · 自 ${state.cutoffDate} 起` : ""}
+                </div>
+              </div>
+              <button className="btn" onClick={() => dashboardStore.closeLedger()}>
+                关闭
+              </button>
+            </div>
+            <div className="drawer-body">
+              {state.ledgerLoading ? (
+                <div className="empty-state">加载明细中...</div>
+              ) : (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th className="left">日期</th>
+                        <th className="left">类型</th>
+                        <th className="left">合约/说明</th>
+                        <th>数量</th>
+                        <th>成交价</th>
+                        <th>佣金</th>
+                        <th>盈亏/现金</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {state.ledgerEvents.map((ev) => (
+                        <tr key={`${ev.source}-${ev.eventId}`}>
+                          <td className="left">{ev.eventDate}</td>
+                          <td className="left">{ev.category}</td>
+                          <td className="left">
+                            {ev.symbol} <span className="muted">{ev.description}</span>
+                            {ev.notes && <span className="badge">{ev.notes}</span>}
+                          </td>
+                          <td>{ev.quantity !== null ? formatQty(ev.quantity) : "--"}</td>
+                          <td>{ev.price !== null ? formatMoney(ev.price) : "--"}</td>
+                          <td className="muted">{formatSignedMoney(ev.commission)}</td>
+                          <td className={pnlClassName(ev.realizedPnlOrCash)}>
+                            {formatSignedMoney(ev.realizedPnlOrCash)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+    </div>
+  );
+}
