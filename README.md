@@ -1,6 +1,6 @@
 # IBKR 持仓与真实摊薄成本分析器
 
-完全运行在本地的 IBKR 美股（USD）多子账号（U1 + U2）合并持仓与真实摊薄成本分析工具，基于 **Node.js 24 + TypeScript + Express + React（禁用 `useEffect`）** 构建。
+完全运行在本地的 IBKR 美股（USD）多子账号合并持仓与真实摊薄成本分析工具，基于 **Node.js 24 + TypeScript + Express + React（禁用 `useEffect`）** 构建。
 
 ## 核心原则
 
@@ -26,7 +26,7 @@
 
 ## IBKR Flex Query 配置与增量同步
 
-### 必需勾选节点与字段（需覆盖 U1 + U2 两个子账号）
+### 必需勾选节点与字段（勾选需要合并的所有子账号）
 
 - **Open Positions**：`conid`、`underlyingConid`、`symbol`、`assetCategory`、`position`、`costBasisMoney`、`costBasisPrice`、`markPrice`、`currency`
 - **Trades**：`tradeID`、`tradeDate`、`assetCategory`、`conid`、`underlyingConid`、`buySell`、`quantity`、`tradePrice`、`ibCommission`、`fifoPnlRealized`、`notes`、`currency`
@@ -71,3 +71,7 @@ npm run typecheck
 # 构建前端静态资源
 npm run build:web
 ```
+
+## License
+
+[MIT](LICENSE)
