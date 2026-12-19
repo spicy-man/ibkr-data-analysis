@@ -143,10 +143,28 @@ export function App() {
             {state.importing ? "导入中..." : "导入历史 XML"}
           </button>
 
+          {!state.hasFlexCredentials && (
+            <form
+              className="control-group"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const data = new FormData(e.currentTarget);
+                void dashboardStore.saveFlexCredentials(
+                  String(data.get("token") ?? ""),
+                  String(data.get("queryId") ?? ""),
+                );
+              }}
+            >
+              <input name="token" type="password" placeholder="Flex Token" required autoComplete="off" />
+              <input name="queryId" placeholder="Query ID" required autoComplete="off" />
+              <button className="btn" type="submit">保存凭证</button>
+            </form>
+          )}
+
           <button
             className="btn btn-primary"
             disabled={state.syncing || !state.hasFlexCredentials}
-            title={state.hasFlexCredentials ? "从 IBKR Flex 拉取最新报文" : "请先在本地 .env 配置 Flex 凭证"}
+            title={state.hasFlexCredentials ? "从 IBKR Flex 拉取最新报文" : "请先填写 Flex 凭证"}
             onClick={() => {
               void dashboardStore.syncFlex();
             }}

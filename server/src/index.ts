@@ -11,7 +11,7 @@ loadDotEnv(path.join(repoRoot, ".env"));
 const config = loadConfig();
 const repo = new SQLiteRepository(config.dbPath, config.archiveDir);
 const webDistDir = path.join(repoRoot, "web", "dist");
-const app = createExpressApp({ repo, config }, webDistDir);
+const app = createExpressApp({ repo, config, envPath: path.join(repoRoot, ".env") }, webDistDir);
 
 const server = app.listen(config.port, config.host, () => {
   console.log(`IBKR tracker server listening on http://${config.host}:${config.port}`);
