@@ -183,6 +183,26 @@ export async function handleListImports(ctx: ApiContext): Promise<ApiResult> {
   return { status: 200, body: { imports: await ctx.repo.listImports() } };
 }
 
+export async function handleDeleteImport(ctx: ApiContext, id: string, body: unknown): Promise<ApiResult> {
+  const sha = (body as { sha256?: unknown } | null)?.sha256;
+  if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)) ||
+      typeof sha !== "string" || !/^[a-f0-9]{64}$/.test(sha)) {
+    return { status: 400, body: { error: "删除请求无效，请刷新后重试" } };
+  }
+  if (!ctx.repo.deleteImport) return { status: 501, body: { error: "当前账本不支持删除" } };
+  try {
+    if (!await ctx.repo.deleteImport(Number(id), sha)) {
+      return { status: 404, body: { error: "导入记录已变更，请刷新后重试" } };
+    }
+    for (const [key, pending] of ctx.pendingImports ?? []) {
+      if (pending.owner === ctx.repo) ctx.pendingImports?.delete(key);
+    }
+    return { status: 200, body: { ok: true } };
+  } catch {
+    return { status: 409, body: { error: "未能安全删除，请检查本地归档、历史覆盖冲突或数据库状态" } };
+  }
+}
+
 export async function handleImportXml(ctx: ApiContext, xmlInput: unknown): Promise<ApiResult> {
   let xmlString: string | null = null;
   if (typeof xmlInput === "string") {

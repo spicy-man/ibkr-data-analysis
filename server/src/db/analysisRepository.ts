@@ -15,6 +15,7 @@ export interface ActivitySnapshot {
 // isolate settings and deduplication, and commit each import atomically.
 export interface AnalysisRepository {
   readActivity(sinceDate?: string, includePositions?: boolean): Result<ActivitySnapshot>;
+  deleteImport?(importId: number, sha256: string): Result<boolean>;
   listImports(): Result<ImportRecord[]>;
   previewFlexXml(input: string | Uint8Array): Result<ImportPreview>;
   importFlexXml(

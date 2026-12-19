@@ -3,6 +3,7 @@ import path from "node:path";
 import express, { type Express, type Request, type Response } from "express";
 import {
   handleCancelImport,
+  handleDeleteImport,
   handleConfirmImport,
   handlePreviewFlexSync,
   handlePreviewXml,
@@ -63,6 +64,10 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
 
   app.get("/api/imports", async (_req, res) => {
     sendResult(res, await handleListImports(ctx));
+  });
+
+  app.delete("/api/imports/:id", async (req, res) => {
+    sendResult(res, await handleDeleteImport(ctx, req.params.id, req.body));
   });
 
   app.post("/api/imports/xml", async (req, res) => {

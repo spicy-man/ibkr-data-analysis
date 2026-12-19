@@ -342,6 +342,24 @@ export class SQLiteRepository implements AnalysisRepository {
         );
       const importId = Number(insertImport.lastInsertRowid);
 
+      this.setSetting(`import_overwrite:${importId}`, overwrite ? "1" : "0");
+      const counts = this.#applyReport(report, importId, overwrite);
+      this.#db.exec("COMMIT");
+      return {
+        importId,
+        sha256: report.sha256,
+        alreadyImported: false,
+        accountIds: report.accountIds,
+        ...counts,
+        warnings: report.warnings,
+      };
+    } catch (err) {
+      this.#db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  #applyReport(report: ParsedFlexReport, importId: number, overwrite: boolean | null) {
       const upsertPos = this.#db.prepare(
         `INSERT INTO position_snapshots (
           snapshot_date, account_id, asset_category, conid, underlying_conid,
@@ -413,7 +431,7 @@ export class SQLiteRepository implements AnalysisRepository {
       let tradesSkipped = 0;
       let tradesUpdated = 0;
       for (const t of report.trades) {
-        if (overwrite) {
+        if (overwrite !== false) {
           const row = getTrade.get(t.tradeId) as RawRow | undefined;
           if (row) {
             const fields = diffFields(row, {
@@ -427,6 +445,7 @@ export class SQLiteRepository implements AnalysisRepository {
               notes: t.notes,
             });
             if (fields.length > 0) {
+              if (overwrite === null) throw new Error("Unknown historical overwrite decision");
               updateTrade.run(
                 t.accountId, t.tradeDate, t.settleDate, t.quantity, t.tradePrice, t.proceeds,
                 t.ibCommission, t.fifoPnlRealized, t.notes, importId, t.tradeId,
@@ -480,7 +499,7 @@ export class SQLiteRepository implements AnalysisRepository {
       let cashTxSkipped = 0;
       let cashTxUpdated = 0;
       for (const tx of report.cashTransactions) {
-        if (overwrite) {
+        if (overwrite !== false) {
           const row = getCash.get(tx.transactionId) as RawRow | undefined;
           if (row) {
             const fields = diffFields(row, {
@@ -491,6 +510,7 @@ export class SQLiteRepository implements AnalysisRepository {
               description: tx.description,
             });
             if (fields.length > 0) {
+              if (overwrite === null) throw new Error("Unknown historical overwrite decision");
               updateCash.run(
                 tx.accountId, tx.reportDate, tx.txType, tx.amount, tx.description, importId,
                 tx.transactionId,
@@ -519,21 +539,65 @@ export class SQLiteRepository implements AnalysisRepository {
         else cashTxSkipped += 1;
       }
 
+      return { positionsUpserted, tradesInserted, tradesSkipped, cashTxInserted, cashTxSkipped,
+        tradesUpdated, cashTxUpdated };
+  }
+
+  #readArchive(item: ImportRecord): ParsedFlexReport {
+    if (!this.#archiveDir || !item.filePath) throw new Error("Missing archive");
+    const file = path.join(this.#archiveDir, path.basename(item.filePath));
+    if (!fs.lstatSync(file).isFile()) throw new Error("Invalid archive");
+    const report = parseFlexXml(fs.readFileSync(file));
+    if (report.sha256 !== item.sha256) throw new Error("Archive mismatch");
+    return report;
+  }
+
+  // Rebuild affected business keys only. Overwrites can change the owning
+  // import ID while retaining other fields from the original transaction.
+  deleteImport(importId: number, sha256: string): boolean {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const imports = this.listImports();
+      const target = imports.find(i => i.importId === importId && i.sha256 === sha256);
+      if (!target) {
+        this.#db.exec("ROLLBACK");
+        return false;
+      }
+      const removed = this.#readArchive(target);
+      const positions = new Set(this.#db.prepare(
+        "DELETE FROM position_snapshots WHERE import_id = ? RETURNING snapshot_date, account_id, conid",
+      ).all(importId).map(r => JSON.stringify([r.snapshot_date, r.account_id, r.conid])));
+      const trades = new Set(removed.trades.map(t => t.tradeId));
+      const cash = new Set(removed.cashTransactions.map(t => t.transactionId));
+      const removeTrade = this.#db.prepare("DELETE FROM trades WHERE trade_id = ? RETURNING import_id");
+      const removeCash = this.#db.prepare("DELETE FROM cash_transactions WHERE transaction_id = ? RETURNING import_id");
+      const retainedTrades = new Set<string>();
+      const retainedCash = new Set<string>();
+      for (const key of trades) {
+        if (removeTrade.get(key)?.import_id !== importId) retainedTrades.add(key);
+      }
+      for (const key of cash) {
+        if (removeCash.get(key)?.import_id !== importId) retainedCash.add(key);
+      }
+
+      for (const item of imports.reverse()) {
+        if (item.importId === importId || !(positions.size || trades.size || cash.size)) continue;
+        const report = this.#readArchive(item);
+        for (const t of report.trades) retainedTrades.delete(t.tradeId);
+        for (const t of report.cashTransactions) retainedCash.delete(t.transactionId);
+        const saved = this.getSetting(`import_overwrite:${item.importId}`);
+        this.#applyReport({
+          ...report,
+          positions: report.positions.filter(p => positions.has(JSON.stringify([p.snapshotDate, p.accountId, p.conid]))),
+          trades: report.trades.filter(t => trades.has(t.tradeId)),
+          cashTransactions: report.cashTransactions.filter(t => cash.has(t.transactionId)),
+        }, item.importId, saved === "1" ? true : saved === "0" ? false : null);
+      }
+      if (retainedTrades.size || retainedCash.size) throw new Error("Missing surviving transaction");
+      this.#db.prepare("DELETE FROM app_settings WHERE key = ?").run(`import_overwrite:${importId}`);
+      this.#db.prepare("DELETE FROM raw_xml_imports WHERE import_id = ?").run(importId);
       this.#db.exec("COMMIT");
-      return {
-        importId,
-        sha256: report.sha256,
-        alreadyImported: false,
-        accountIds: report.accountIds,
-        positionsUpserted,
-        tradesInserted,
-        tradesSkipped,
-        cashTxInserted,
-        cashTxSkipped,
-        tradesUpdated,
-        cashTxUpdated,
-        warnings: report.warnings,
-      };
+      return true;
     } catch (err) {
       this.#db.exec("ROLLBACK");
       throw err;
