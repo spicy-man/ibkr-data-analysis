@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import type { AppConfig } from "../config.ts";
 import { isValidIsoDate } from "../config.ts";
 import type { SQLiteRepository } from "../db/repository.ts";
@@ -13,7 +14,8 @@ export interface ApiResult {
 
 export interface ApiContext {
   readonly repo: SQLiteRepository;
-  readonly config: AppConfig;
+  config: AppConfig;
+  readonly envPath?: string;
   readonly flexFetch?: () => Promise<Buffer>;
 }
 
@@ -166,4 +168,28 @@ export async function handleSyncFlex(ctx: ApiContext): Promise<ApiResult> {
     }
     throw err;
   }
+}
+
+function upsertEnvVar(content: string, key: string, value: string): string {
+  const re = new RegExp(`^${key}=.*$`, "m");
+  const line = `${key}=${value}`;
+  if (re.test(content)) return content.replace(re, () => line);
+  return content + (content === "" || content.endsWith("\n") ? "" : "\n") + line + "\n";
+}
+
+export function handleSaveFlexCredentials(ctx: ApiContext, body: unknown): ApiResult {
+  const b = (body ?? {}) as { token?: unknown; queryId?: unknown };
+  const token = typeof b.token === "string" ? b.token.trim() : "";
+  const queryId = typeof b.queryId === "string" ? b.queryId.trim() : "";
+  if (!/^[A-Za-z0-9]+$/.test(token) || !/^\d+$/.test(queryId)) {
+    return { status: 400, body: { error: "Token 须为字母数字，Query ID 须为纯数字" } };
+  }
+  if (ctx.envPath) {
+    const existing = fs.existsSync(ctx.envPath) ? fs.readFileSync(ctx.envPath, "utf8") : "";
+    let next = upsertEnvVar(existing, "IBKR_FLEX_TOKEN", token);
+    next = upsertEnvVar(next, "IBKR_FLEX_QUERY_ID", queryId);
+    fs.writeFileSync(ctx.envPath, next, { mode: 0o600 });
+  }
+  ctx.config = { ...ctx.config, flexToken: token, flexQueryId: queryId };
+  return { status: 200, body: { ok: true } };
 }

@@ -9,6 +9,7 @@ import {
   handleHealth,
   handleImportXml,
   handleListImports,
+  handleSaveFlexCredentials,
   handleSetCutoffDate,
   handleSyncFlex,
   type ApiContext,
@@ -62,6 +63,10 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
 
   app.post("/api/imports/xml", (req, res) => {
     sendResult(res, handleImportXml(ctx, req.body));
+  });
+
+  app.put("/api/settings/flex-credentials", (req, res) => {
+    sendResult(res, handleSaveFlexCredentials(ctx, req.body));
   });
 
   app.post("/api/sync/flex", async (_req, res) => {
