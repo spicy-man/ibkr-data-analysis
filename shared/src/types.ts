@@ -92,7 +92,65 @@ export interface ImportSummary {
   readonly tradesSkipped: number;
   readonly cashTxInserted: number;
   readonly cashTxSkipped: number;
+  readonly tradesUpdated: number;
+  readonly cashTxUpdated: number;
   readonly warnings: readonly ParsedWarning[];
+}
+
+export interface ImportRecordCounts {
+  readonly total: number;
+  readonly new: number;
+  readonly unchanged: number;
+  readonly changed: number;
+}
+
+export interface ImportChangedRecord {
+  readonly kind: "trade" | "cash";
+  readonly id: string;
+  readonly date: string;
+  readonly symbol: string;
+  readonly fields: readonly { readonly field: string; readonly oldValue: string; readonly newValue: string }[];
+}
+
+export interface ImportCalendarDay {
+  readonly date: string;
+  readonly newTrades: number;
+  readonly newCash: number;
+  readonly changed: number;
+}
+
+export interface ImportPositionDiffItem {
+  readonly accountId: string;
+  readonly symbol: string;
+  readonly assetCategory: string;
+  readonly oldQuantity: string;
+  readonly newQuantity: string;
+}
+
+export interface ImportPreview {
+  readonly sha256: string;
+  readonly alreadyImported: boolean;
+  readonly statementFrom: string | null;
+  readonly statementTo: string | null;
+  readonly accountIds: readonly string[];
+  readonly trades: ImportRecordCounts;
+  readonly cashTransactions: ImportRecordCounts;
+  readonly changedRecords: readonly ImportChangedRecord[];
+  readonly calendar: readonly ImportCalendarDay[];
+  readonly positions: {
+    readonly snapshotDate: string | null;
+    readonly previousSnapshotDate: string | null;
+    readonly added: readonly ImportPositionDiffItem[];
+    readonly removed: readonly ImportPositionDiffItem[];
+    readonly changed: readonly ImportPositionDiffItem[];
+  };
+  readonly warnings: readonly ParsedWarning[];
+}
+
+export interface PendingImportPreview {
+  readonly pendingId: string;
+  readonly label: string;
+  readonly preview: ImportPreview;
 }
 
 export interface ImportRecord {
