@@ -155,27 +155,27 @@ def compute_portfolio_cost_basis(
             account_level_deposits += tx.amount
             continue
 
-        uid = tx.underlying_conid
-        if not uid:
+        tx_uid = tx.underlying_conid
+        if not tx_uid:
             if tx.tx_type in OTHER_FEE_TYPES:
                 account_level_fees += tx.amount
             continue
 
         if tx.tx_type in DIVIDEND_CASH_TYPES:
-            symbol_by_uid.setdefault(uid, tx.symbol)
-            accounts_by_uid[uid].add(tx.account_id)
-            dividends_by_uid[uid] += tx.amount
-            cash_count_by_uid[uid] += 1
+            symbol_by_uid.setdefault(tx_uid, tx.symbol)
+            accounts_by_uid[tx_uid].add(tx.account_id)
+            dividends_by_uid[tx_uid] += tx.amount
+            cash_count_by_uid[tx_uid] += 1
         elif tx.tx_type in WITHHOLDING_TAX_TYPES:
-            symbol_by_uid.setdefault(uid, tx.symbol)
-            accounts_by_uid[uid].add(tx.account_id)
-            withholding_by_uid[uid] += tx.amount
-            cash_count_by_uid[uid] += 1
+            symbol_by_uid.setdefault(tx_uid, tx.symbol)
+            accounts_by_uid[tx_uid].add(tx.account_id)
+            withholding_by_uid[tx_uid] += tx.amount
+            cash_count_by_uid[tx_uid] += 1
         elif tx.tx_type in OTHER_FEE_TYPES:
-            symbol_by_uid.setdefault(uid, tx.symbol)
-            accounts_by_uid[uid].add(tx.account_id)
-            stock_fees_by_uid[uid] += tx.amount
-            cash_count_by_uid[uid] += 1
+            symbol_by_uid.setdefault(tx_uid, tx.symbol)
+            accounts_by_uid[tx_uid].add(tx.account_id)
+            stock_fees_by_uid[tx_uid] += tx.amount
+            cash_count_by_uid[tx_uid] += 1
 
     all_uids = (
         set(stock_positions_by_uid)
