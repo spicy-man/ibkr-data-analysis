@@ -27,6 +27,36 @@ export interface PendingImport {
   readonly createdAt: number;
 }
 
+const COOLDOWN_SETTING_KEY = "flex_cooldown_until";
+const COOLDOWN_MS = 30 * 60 * 1000;
+
+function activeCooldownUntil(ctx: ApiContext): string | null {
+  const raw = ctx.repo.getSetting(COOLDOWN_SETTING_KEY);
+  if (!raw) return null;
+  return Date.parse(raw) > Date.now() ? raw : null;
+}
+
+function cooldownResult(until: string): ApiResult {
+  const hhmm = new Date(until).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  return {
+    status: 429,
+    body: {
+      error: `IBKR 因失败请求过多暂时限制了你的 Token，请等到 ${hhmm} 之后再试。期间可在 IBKR 网页手动下载 XML，用「导入历史 XML」导入。`,
+      code: "COOLDOWN",
+      cooldownUntil: until,
+    },
+  };
+}
+
+function flexErrorResult(ctx: ApiContext, err: FlexApiError): ApiResult {
+  if (err.code === "1025") {
+    const until = new Date(Date.now() + COOLDOWN_MS).toISOString();
+    ctx.repo.setSetting(COOLDOWN_SETTING_KEY, until);
+    return cooldownResult(until);
+  }
+  return { status: 502, body: { error: err.message, code: err.code } };
+}
+
 const PENDING_TTL_MS = 30 * 60 * 1000;
 const PENDING_MAX = 20;
 
@@ -75,6 +105,7 @@ export function handleHealth(ctx: ApiContext): ApiResult {
         Boolean(ctx.config.flexToken && ctx.config.flexToken !== "your_flex_token_here") &&
         Boolean(ctx.config.flexQueryId && ctx.config.flexQueryId !== "your_flex_query_id_here"),
       importCount: ctx.repo.listImports().length,
+      flexCooldownUntil: activeCooldownUntil(ctx),
     },
   };
 }
@@ -177,6 +208,8 @@ export function handleImportXml(ctx: ApiContext, xmlInput: unknown): ApiResult {
 }
 
 export async function handleSyncFlex(ctx: ApiContext): Promise<ApiResult> {
+  const cooling = activeCooldownUntil(ctx);
+  if (cooling) return cooldownResult(cooling);
   try {
     const xmlBuffer = ctx.flexFetch
       ? await ctx.flexFetch()
@@ -187,9 +220,7 @@ export async function handleSyncFlex(ctx: ApiContext): Promise<ApiResult> {
     const summary = ctx.repo.importFlexXml(xmlBuffer, "flex_api");
     return { status: 200, body: summary };
   } catch (err) {
-    if (err instanceof FlexApiError) {
-      return { status: 502, body: { error: err.message, code: err.code } };
-    }
+    if (err instanceof FlexApiError) return flexErrorResult(ctx, err);
     if (err instanceof FlexParseError) {
       return { status: 502, body: { error: err.message } };
     }
@@ -245,6 +276,8 @@ export function handlePreviewXml(ctx: ApiContext, xmlInput: unknown): ApiResult 
 }
 
 export async function handlePreviewFlexSync(ctx: ApiContext): Promise<ApiResult> {
+  const cooling = activeCooldownUntil(ctx);
+  if (cooling) return cooldownResult(cooling);
   try {
     const buffer = ctx.flexFetch
       ? await ctx.flexFetch()
@@ -253,9 +286,7 @@ export async function handlePreviewFlexSync(ctx: ApiContext): Promise<ApiResult>
     const pendingId = stagePending(ctx, buffer, "flex_api");
     return { status: 200, body: { pendingId, preview } };
   } catch (err) {
-    if (err instanceof FlexApiError) {
-      return { status: 502, body: { error: err.message, code: err.code } };
-    }
+    if (err instanceof FlexApiError) return flexErrorResult(ctx, err);
     if (err instanceof FlexParseError) return { status: 502, body: { error: err.message } };
     throw err;
   }

@@ -27,7 +27,7 @@ export interface FlexClientOptions {
   readonly retryDelayMs?: number;
   /** GetStatement 轮询间隔（毫秒），默认沿用 retryDelayMs，否则 10 秒 */
   readonly pollIntervalMs?: number;
-  /** GetStatement 最多轮询次数，默认 18 次（约 3 分钟） */
+  /** GetStatement 最多轮询次数，默认 12 次（约 3 分钟） */
   readonly maxPolls?: number;
   readonly sleepImpl?: (ms: number) => Promise<void>;
 }
@@ -62,8 +62,8 @@ export async function fetchFlexStatement(options: FlexClientOptions): Promise<Bu
   const maxRetries = options.maxRetries ?? 5;
   const retryDelayMs = options.retryDelayMs ?? 3000;
   const sleep = options.sleepImpl ?? defaultSleep;
-  const pollIntervalMs = options.pollIntervalMs ?? options.retryDelayMs ?? 10_000;
-  const maxPolls = options.maxPolls ?? 18;
+  const pollIntervalMs = options.pollIntervalMs ?? options.retryDelayMs ?? 15_000;
+  const maxPolls = options.maxPolls ?? 12;
 
   const sendUrl = new URL(SEND_REQUEST_URL);
   sendUrl.searchParams.set("t", token);

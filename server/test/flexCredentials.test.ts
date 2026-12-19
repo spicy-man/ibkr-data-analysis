@@ -7,7 +7,7 @@ import { handleHealth, handleSaveFlexCredentials, type ApiContext } from "../src
 
 function makeCtx(envPath: string): ApiContext {
   return {
-    repo: { listImports: () => [] } as unknown as ApiContext["repo"],
+    repo: { listImports: () => [], getSetting: () => null } as unknown as ApiContext["repo"],
     config: { flexToken: "", flexQueryId: "" } as ApiContext["config"],
     envPath,
   };
@@ -32,4 +32,32 @@ test("保存 Flex 凭证：拒绝非法输入（防止 .env 注入）", () => {
   const ctx = makeCtx(path.join(os.tmpdir(), "never-written.env"));
   assert.equal(handleSaveFlexCredentials(ctx, { token: "a\nB=1", queryId: "1" }).status, 400);
   assert.equal(handleSaveFlexCredentials(ctx, { token: "abc", queryId: "x" }).status, 400);
+});
+
+test("1025 限流：进入冷却，冷却期内不再访问 IBKR，health 返回截止时间", async () => {
+  const { handlePreviewFlexSync } = await import("../src/api/handlers.ts");
+  const { FlexApiError } = await import("../src/sync/flexClient.ts");
+  const store = new Map<string, string>();
+  let calls = 0;
+  const ctx = {
+    repo: {
+      listImports: () => [],
+      getSetting: (k: string) => store.get(k) ?? null,
+      setSetting: (k: string, v: string) => void store.set(k, v),
+    } as unknown as ApiContext["repo"],
+    config: { flexToken: "t", flexQueryId: "1" } as ApiContext["config"],
+    flexFetch: async () => {
+      calls += 1;
+      throw new FlexApiError("Flex SendRequest failed (1025): Too many failed attempts", "1025");
+    },
+  } as ApiContext;
+
+  const first = await handlePreviewFlexSync(ctx);
+  assert.equal(first.status, 429);
+  assert.equal(calls, 1);
+  const second = await handlePreviewFlexSync(ctx);
+  assert.equal(second.status, 429);
+  assert.equal(calls, 1, "冷却期内不应再次请求 IBKR");
+  const until = (handleHealth(ctx).body as { flexCooldownUntil: string | null }).flexCooldownUntil;
+  assert.ok(until && Date.parse(until) > Date.now());
 });

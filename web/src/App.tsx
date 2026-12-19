@@ -93,6 +93,10 @@ export function App() {
   const state = useSyncExternalStore(dashboardStore.subscribe, dashboardStore.getSnapshot);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const portfolio = state.portfolio;
+  const coolingUntil =
+    state.flexCooldownUntil && Date.parse(state.flexCooldownUntil) > Date.now()
+      ? new Date(state.flexCooldownUntil).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
+      : null;
 
   const tabs: ReadonlyArray<{ id: ActiveTab; label: string }> = [
     { id: "open", label: `当前合并持仓 (${portfolio?.openPositions.length ?? 0})` },
@@ -175,13 +179,13 @@ export function App() {
 
           <button
             className="btn btn-primary"
-            disabled={state.syncing || !state.hasFlexCredentials}
-            title={state.hasFlexCredentials ? "从 IBKR Flex 拉取最新报文并预览" : "请先填写 Flex 凭证"}
+            disabled={state.syncing || !state.hasFlexCredentials || coolingUntil !== null}
+            title={coolingUntil ? `IBKR 限流冷却中，${coolingUntil} 后可再试` : state.hasFlexCredentials ? "从 IBKR Flex 拉取最新报文并预览" : "请先填写 Flex 凭证"}
             onClick={() => {
               void dashboardStore.syncFlex();
             }}
           >
-            {state.syncing ? "报表生成中，最多约 3 分钟…" : "同步 Flex API"}
+            {state.syncing ? "报表生成中，最多约 3 分钟…" : coolingUntil ? `冷却中（${coolingUntil} 后）` : "同步 Flex API"}
           </button>
         </div>
       </header>
