@@ -1,0 +1,42 @@
+# IBKR 本地敏感数据与凭证（严禁提交）
+.env
+.env.*
+!.env.example
+data/
+raw_xml/
+exports/
+*.xml
+!tests/fixtures/*.xml
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.csv
+*.xlsx
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Frontend / Node
+web/node_modules/
+web/dist/
+npm-debug.log*
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.swp
