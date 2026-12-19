@@ -19,6 +19,7 @@ export interface DashboardState {
   readonly error: string | null;
   readonly notice: string | null;
   readonly hasFlexCredentials: boolean;
+  readonly flexCooldownUntil: string | null;
   readonly cutoffDate: string;
   readonly activeTab: ActiveTab;
   readonly portfolio: PortfolioSummary | null;
@@ -39,6 +40,7 @@ const initialState: DashboardState = {
   error: null,
   notice: null,
   hasFlexCredentials: false,
+  flexCooldownUntil: null,
   cutoffDate: "",
   activeTab: "open",
   portfolio: null,
@@ -101,12 +103,13 @@ export const dashboardStore = {
     patch({ loading: true, error: null });
     try {
       const [health, settings] = await Promise.all([
-        fetchJson<{ hasFlexCredentials: boolean }>("/api/health"),
+        fetchJson<{ hasFlexCredentials: boolean; flexCooldownUntil: string | null }>("/api/health"),
         fetchJson<{ cutoffDate: string | null }>("/api/settings"),
       ]);
       const cutoffDate = settings.cutoffDate ?? "";
       patch({
         hasFlexCredentials: health.hasFlexCredentials,
+        flexCooldownUntil: health.flexCooldownUntil,
         cutoffDate,
       });
       await this.refreshData(cutoffDate);
@@ -273,8 +276,16 @@ export const dashboardStore = {
         ],
       });
     } catch (err) {
+      let flexCooldownUntil = state.flexCooldownUntil;
+      try {
+        const health = await fetchJson<{ flexCooldownUntil: string | null }>("/api/health");
+        flexCooldownUntil = health.flexCooldownUntil;
+      } catch {
+        // 健康检查失败时保留原冷却状态。
+      }
       patch({
         syncing: false,
+        flexCooldownUntil,
         error: err instanceof Error ? err.message : "Flex 同步失败",
       });
     }

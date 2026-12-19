@@ -161,6 +161,6 @@ test("fetchFlexStatement keeps polling GetStatement on 1019 until ready", async 
   });
   assert.equal(getCalls, 11);
   assert.equal(slept.length, 10);
-  assert.ok(slept.every((ms) => ms === 10_000));
+  assert.ok(slept.every((ms) => ms === 15_000));
   assert.ok(buf.toString("utf8").includes("<FlexQueryResponse"));
 });
