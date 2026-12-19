@@ -1,0 +1,456 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type {
+  AssetCategory,
+  CashTransactionRecord,
+  ImportRecord,
+  ImportSourceType,
+  ImportSummary,
+  ParsedFlexReport,
+  PositionSnapshot,
+  TradeRecord,
+} from "../../../shared/src/types.ts";
+import { parseFlexXml } from "../parser/flexXml.ts";
+
+const SCHEMA_SQL = `
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+
+CREATE TABLE IF NOT EXISTS raw_xml_imports (
+  import_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sha256 TEXT NOT NULL UNIQUE,
+  source_type TEXT NOT NULL,
+  imported_at TEXT NOT NULL,
+  query_name TEXT NOT NULL,
+  statement_from TEXT,
+  statement_to TEXT,
+  file_path TEXT,
+  account_ids_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS position_snapshots (
+  snapshot_date TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  asset_category TEXT NOT NULL,
+  conid TEXT NOT NULL,
+  underlying_conid TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  underlying_symbol TEXT NOT NULL,
+  quantity TEXT NOT NULL,
+  cost_basis_money TEXT NOT NULL,
+  cost_basis_price TEXT NOT NULL,
+  mark_price TEXT NOT NULL,
+  market_value TEXT NOT NULL,
+  fifo_pnl_unrealized TEXT NOT NULL,
+  put_call TEXT,
+  strike TEXT,
+  expiry TEXT,
+  multiplier TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  import_id INTEGER NOT NULL REFERENCES raw_xml_imports(import_id),
+  PRIMARY KEY (snapshot_date, account_id, conid)
+);
+
+CREATE INDEX IF NOT EXISTS idx_positions_underlying
+  ON position_snapshots (underlying_conid, snapshot_date);
+
+CREATE TABLE IF NOT EXISTS trades (
+  trade_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  trade_date TEXT NOT NULL,
+  settle_date TEXT,
+  asset_category TEXT NOT NULL,
+  conid TEXT NOT NULL,
+  underlying_conid TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  underlying_symbol TEXT NOT NULL,
+  buy_sell TEXT NOT NULL,
+  open_close TEXT NOT NULL,
+  quantity TEXT NOT NULL,
+  trade_price TEXT NOT NULL,
+  proceeds TEXT NOT NULL,
+  ib_commission TEXT NOT NULL,
+  fifo_pnl_realized TEXT NOT NULL,
+  notes TEXT NOT NULL,
+  transaction_type TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  import_id INTEGER NOT NULL REFERENCES raw_xml_imports(import_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_trades_date_underlying
+  ON trades (trade_date, underlying_conid);
+
+CREATE TABLE IF NOT EXISTS cash_transactions (
+  transaction_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  report_date TEXT NOT NULL,
+  tx_type TEXT NOT NULL,
+  conid TEXT,
+  underlying_conid TEXT,
+  symbol TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  description TEXT NOT NULL,
+  import_id INTEGER NOT NULL REFERENCES raw_xml_imports(import_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_cash_date_underlying
+  ON cash_transactions (report_date, underlying_conid);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`;
+
+interface RawRow {
+  [key: string]: string | number | null;
+}
+
+export class SQLiteRepository {
+  readonly #db: DatabaseSync;
+  readonly #archiveDir: string | null;
+
+  constructor(dbPath: string, archiveDir: string | null = null) {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    this.#archiveDir = archiveDir;
+    if (archiveDir) {
+      fs.mkdirSync(archiveDir, { recursive: true });
+    }
+    this.#db = new DatabaseSync(dbPath);
+    this.#db.exec(SCHEMA_SQL);
+  }
+
+  close(): void {
+    this.#db.close();
+  }
+
+  #archiveXml(buffer: Buffer, report: ParsedFlexReport): string | null {
+    if (!this.#archiveDir) return null;
+    const anchorDate = report.statementTo ?? new Date().toISOString().slice(0, 10);
+    const target = path.join(this.#archiveDir, `${anchorDate}_${report.sha256.slice(0, 12)}.xml`);
+    if (!fs.existsSync(target)) {
+      const tmp = `${target}.tmp`;
+      fs.writeFileSync(tmp, buffer);
+      fs.renameSync(tmp, target);
+    }
+    return target;
+  }
+
+  importFlexXml(
+    xmlInput: string | Buffer,
+    sourceType: ImportSourceType = "manual_file",
+  ): ImportSummary {
+    const buffer = typeof xmlInput === "string" ? Buffer.from(xmlInput, "utf8") : xmlInput;
+    const report = parseFlexXml(buffer);
+    const archivedPath = this.#archiveXml(buffer, report);
+    const nowIso = new Date().toISOString();
+
+    const existing = this.#db
+      .prepare("SELECT import_id FROM raw_xml_imports WHERE sha256 = ?")
+      .get(report.sha256) as { import_id: number } | undefined;
+
+    if (existing) {
+      return {
+        importId: Number(existing.import_id),
+        sha256: report.sha256,
+        alreadyImported: true,
+        accountIds: report.accountIds,
+        positionsUpserted: 0,
+        tradesInserted: 0,
+        tradesSkipped: report.trades.length,
+        cashTxInserted: 0,
+        cashTxSkipped: report.cashTransactions.length,
+        warnings: report.warnings,
+      };
+    }
+
+    this.#db.exec("BEGIN");
+    try {
+      const insertImport = this.#db
+        .prepare(
+          `INSERT INTO raw_xml_imports (
+            sha256, source_type, imported_at, query_name,
+            statement_from, statement_to, file_path, account_ids_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          report.sha256,
+          sourceType,
+          nowIso,
+          report.queryName,
+          report.statementFrom,
+          report.statementTo,
+          archivedPath,
+          JSON.stringify(report.accountIds),
+        );
+      const importId = Number(insertImport.lastInsertRowid);
+
+      const upsertPos = this.#db.prepare(
+        `INSERT INTO position_snapshots (
+          snapshot_date, account_id, asset_category, conid, underlying_conid,
+          symbol, underlying_symbol, quantity, cost_basis_money, cost_basis_price,
+          mark_price, market_value, fifo_pnl_unrealized, put_call, strike, expiry,
+          multiplier, currency, import_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(snapshot_date, account_id, conid) DO UPDATE SET
+          asset_category = excluded.asset_category,
+          underlying_conid = excluded.underlying_conid,
+          symbol = excluded.symbol,
+          underlying_symbol = excluded.underlying_symbol,
+          quantity = excluded.quantity,
+          cost_basis_money = excluded.cost_basis_money,
+          cost_basis_price = excluded.cost_basis_price,
+          mark_price = excluded.mark_price,
+          market_value = excluded.market_value,
+          fifo_pnl_unrealized = excluded.fifo_pnl_unrealized,
+          put_call = excluded.put_call,
+          strike = excluded.strike,
+          expiry = excluded.expiry,
+          multiplier = excluded.multiplier,
+          currency = excluded.currency,
+          import_id = excluded.import_id`,
+      );
+
+      let positionsUpserted = 0;
+      for (const p of report.positions) {
+        upsertPos.run(
+          p.snapshotDate,
+          p.accountId,
+          p.assetCategory,
+          p.conid,
+          p.underlyingConid,
+          p.symbol,
+          p.underlyingSymbol,
+          p.quantity,
+          p.costBasisMoney,
+          p.costBasisPrice,
+          p.markPrice,
+          p.marketValue,
+          p.fifoPnlUnrealized,
+          p.putCall,
+          p.strike,
+          p.expiry,
+          p.multiplier,
+          p.currency,
+          importId,
+        );
+        positionsUpserted += 1;
+      }
+
+      const insertTrade = this.#db.prepare(
+        `INSERT OR IGNORE INTO trades (
+          trade_id, account_id, trade_date, settle_date, asset_category,
+          conid, underlying_conid, symbol, underlying_symbol, buy_sell,
+          open_close, quantity, trade_price, proceeds, ib_commission,
+          fifo_pnl_realized, notes, transaction_type, currency, import_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+
+      let tradesInserted = 0;
+      let tradesSkipped = 0;
+      for (const t of report.trades) {
+        const res = insertTrade.run(
+          t.tradeId,
+          t.accountId,
+          t.tradeDate,
+          t.settleDate,
+          t.assetCategory,
+          t.conid,
+          t.underlyingConid,
+          t.symbol,
+          t.underlyingSymbol,
+          t.buySell,
+          t.openClose,
+          t.quantity,
+          t.tradePrice,
+          t.proceeds,
+          t.ibCommission,
+          t.fifoPnlRealized,
+          t.notes,
+          t.transactionType,
+          t.currency,
+          importId,
+        );
+        if (Number(res.changes) === 1) tradesInserted += 1;
+        else tradesSkipped += 1;
+      }
+
+      const insertCash = this.#db.prepare(
+        `INSERT OR IGNORE INTO cash_transactions (
+          transaction_id, account_id, report_date, tx_type, conid,
+          underlying_conid, symbol, amount, currency, description, import_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+
+      let cashTxInserted = 0;
+      let cashTxSkipped = 0;
+      for (const tx of report.cashTransactions) {
+        const res = insertCash.run(
+          tx.transactionId,
+          tx.accountId,
+          tx.reportDate,
+          tx.txType,
+          tx.conid,
+          tx.underlyingConid,
+          tx.symbol,
+          tx.amount,
+          tx.currency,
+          tx.description,
+          importId,
+        );
+        if (Number(res.changes) === 1) cashTxInserted += 1;
+        else cashTxSkipped += 1;
+      }
+
+      this.#db.exec("COMMIT");
+      return {
+        importId,
+        sha256: report.sha256,
+        alreadyImported: false,
+        accountIds: report.accountIds,
+        positionsUpserted,
+        tradesInserted,
+        tradesSkipped,
+        cashTxInserted,
+        cashTxSkipped,
+        warnings: report.warnings,
+      };
+    } catch (err) {
+      this.#db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  getLatestPositions(): PositionSnapshot[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT p.*
+         FROM position_snapshots p
+         INNER JOIN (
+           SELECT account_id, MAX(snapshot_date) AS max_date
+           FROM position_snapshots
+           GROUP BY account_id
+         ) latest
+           ON p.account_id = latest.account_id
+          AND p.snapshot_date = latest.max_date
+         ORDER BY p.underlying_symbol, p.asset_category, p.account_id, p.conid`,
+      )
+      .all() as RawRow[];
+
+    return rows.map((row) => ({
+      snapshotDate: String(row.snapshot_date),
+      accountId: String(row.account_id),
+      assetCategory: String(row.asset_category) as AssetCategory,
+      conid: String(row.conid),
+      underlyingConid: String(row.underlying_conid),
+      symbol: String(row.symbol),
+      underlyingSymbol: String(row.underlying_symbol),
+      quantity: String(row.quantity),
+      costBasisMoney: String(row.cost_basis_money),
+      costBasisPrice: String(row.cost_basis_price),
+      markPrice: String(row.mark_price),
+      marketValue: String(row.market_value),
+      fifoPnlUnrealized: String(row.fifo_pnl_unrealized),
+      currency: String(row.currency),
+      putCall: row.put_call === null ? null : String(row.put_call),
+      strike: row.strike === null ? null : String(row.strike),
+      expiry: row.expiry === null ? null : String(row.expiry),
+      multiplier: String(row.multiplier),
+    }));
+  }
+
+  listTrades(sinceDate?: string): TradeRecord[] {
+    const stmt = sinceDate
+      ? this.#db.prepare(
+          "SELECT * FROM trades WHERE trade_date >= ? ORDER BY trade_date ASC, trade_id ASC",
+        )
+      : this.#db.prepare("SELECT * FROM trades ORDER BY trade_date ASC, trade_id ASC");
+    const rows = (sinceDate ? stmt.all(sinceDate) : stmt.all()) as RawRow[];
+
+    return rows.map((row) => ({
+      tradeId: String(row.trade_id),
+      accountId: String(row.account_id),
+      tradeDate: String(row.trade_date),
+      settleDate: row.settle_date === null ? null : String(row.settle_date),
+      assetCategory: String(row.asset_category) as AssetCategory,
+      conid: String(row.conid),
+      underlyingConid: String(row.underlying_conid),
+      symbol: String(row.symbol),
+      underlyingSymbol: String(row.underlying_symbol),
+      buySell: String(row.buy_sell),
+      openClose: String(row.open_close),
+      quantity: String(row.quantity),
+      tradePrice: String(row.trade_price),
+      proceeds: String(row.proceeds),
+      ibCommission: String(row.ib_commission),
+      fifoPnlRealized: String(row.fifo_pnl_realized),
+      notes: String(row.notes),
+      transactionType: String(row.transaction_type),
+      currency: String(row.currency),
+    }));
+  }
+
+  listCashTransactions(sinceDate?: string): CashTransactionRecord[] {
+    const stmt = sinceDate
+      ? this.#db.prepare(
+          "SELECT * FROM cash_transactions WHERE report_date >= ? ORDER BY report_date ASC, transaction_id ASC",
+        )
+      : this.#db.prepare(
+          "SELECT * FROM cash_transactions ORDER BY report_date ASC, transaction_id ASC",
+        );
+    const rows = (sinceDate ? stmt.all(sinceDate) : stmt.all()) as RawRow[];
+
+    return rows.map((row) => ({
+      transactionId: String(row.transaction_id),
+      accountId: String(row.account_id),
+      reportDate: String(row.report_date),
+      txType: String(row.tx_type),
+      conid: row.conid === null ? null : String(row.conid),
+      underlyingConid: row.underlying_conid === null ? null : String(row.underlying_conid),
+      symbol: String(row.symbol),
+      amount: String(row.amount),
+      currency: String(row.currency),
+      description: String(row.description),
+    }));
+  }
+
+  listImports(): ImportRecord[] {
+    const rows = this.#db
+      .prepare("SELECT * FROM raw_xml_imports ORDER BY import_id DESC")
+      .all() as RawRow[];
+
+    return rows.map((row) => ({
+      importId: Number(row.import_id),
+      sha256: String(row.sha256),
+      sourceType: String(row.source_type) as ImportSourceType,
+      importedAt: String(row.imported_at),
+      queryName: String(row.query_name),
+      statementFrom: row.statement_from === null ? null : String(row.statement_from),
+      statementTo: row.statement_to === null ? null : String(row.statement_to),
+      filePath: row.file_path === null ? null : String(row.file_path),
+      accountIds: JSON.parse(String(row.account_ids_json)) as string[],
+    }));
+  }
+
+  getSetting(key: string): string | null {
+    const row = this.#db
+      .prepare("SELECT value FROM app_settings WHERE key = ?")
+      .get(key) as { value: string } | undefined;
+    return row ? String(row.value) : null;
+  }
+
+  setSetting(key: string, value: string): void {
+    this.#db
+      .prepare(
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           value = excluded.value,
+           updated_at = excluded.updated_at`,
+      )
+      .run(key, value, new Date().toISOString());
+  }
+}
