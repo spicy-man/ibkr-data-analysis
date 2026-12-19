@@ -87,7 +87,11 @@ def scan_repository(root: Path, use_git: bool = True) -> list[str]:
             in_tests = bool(parts and parts[0] == "tests")
             if in_tests and account_id in ALLOWED_SYNTHETIC_ACCOUNTS:
                 continue
-            if not in_tests and account_id in ALLOWED_SYNTHETIC_ACCOUNTS and rel == Path("AGENTS.md"):
+            if (
+                not in_tests
+                and account_id in ALLOWED_SYNTHETIC_ACCOUNTS
+                and rel == Path("AGENTS.md")
+            ):
                 continue
             violations.append(f"{rel}: potential real IBKR account ID '{account_id}'")
 

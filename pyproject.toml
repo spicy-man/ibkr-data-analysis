@@ -40,4 +40,4 @@ select = ["E", "F", "I", "B", "UP"]
 python_version = "3.11"
 strict = true
 mypy_path = "src"
-packages = ["ibkr_tracker"]
+explicit_package_bases = true

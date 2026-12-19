@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
-import importlib.util
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "check_no_sensitive_data.py"
-SPEC = importlib.util.spec_from_file_location("check_no_sensitive_data", SCRIPT_PATH)
-assert SPEC is not None and SPEC.loader is not None
-PRIVACY_MODULE = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(PRIVACY_MODULE)
+
+
+def _run_guard(root: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--root", str(root), "--all-files"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 class PrivacyGuardTest(unittest.TestCase):
@@ -19,7 +25,8 @@ class PrivacyGuardTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / ".env.example").write_text(
-                "IBKR_FLEX_TOKEN=your_flex_token_here\n", encoding="utf-8"
+                "IBKR_FLEX_TOKEN=your_flex_token_here\n",
+                encoding="utf-8",
             )
             (root / "tests" / "fixtures").mkdir(parents=True)
             (root / "tests" / "fixtures" / "sample.xml").write_text(
@@ -27,15 +34,16 @@ class PrivacyGuardTest(unittest.TestCase):
                 '<FlexStatement accountId="U0000001" /></FlexQueryResponse>',
                 encoding="utf-8",
             )
-            violations = PRIVACY_MODULE.scan_repository(root, use_git=False)
-            self.assertEqual(violations, [])
+            result = _run_guard(root)
+            self.assertEqual(result.returncode, 0, msg=result.stderr)
 
     def test_real_account_id_fails_loudly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "notes.md").write_text("Account U1234567 balance", encoding="utf-8")
-            violations = PRIVACY_MODULE.scan_repository(root, use_git=False)
-            self.assertTrue(any("U1234567" in item for item in violations))
+            result = _run_guard(root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("U1234567", result.stderr)
 
     def test_raw_xml_outside_fixtures_fails_loudly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -44,27 +52,33 @@ class PrivacyGuardTest(unittest.TestCase):
                 '<FlexQueryResponse queryName="Real"><FlexStatement accountId="U0000001" />',
                 encoding="utf-8",
             )
-            violations = PRIVACY_MODULE.scan_repository(root, use_git=False)
-            self.assertTrue(any("export.xml" in item for item in violations))
+            result = _run_guard(root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("export.xml", result.stderr)
 
     def test_sqlite_and_real_env_fail_loudly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "ibkr.db").write_bytes(b"SQLite format 3\x00")
             (root / ".env").write_text(
-                "IBKR_FLEX_TOKEN=12345678901234567890\n", encoding="utf-8"
+                "IBKR_FLEX_TOKEN=12345678901234567890\n",
+                encoding="utf-8",
             )
-            violations = PRIVACY_MODULE.scan_repository(root, use_git=False)
-            self.assertEqual(len(violations), 2)
+            result = _run_guard(root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("ibkr.db", result.stderr)
+            self.assertIn(".env", result.stderr)
 
     def test_embedded_numeric_flex_token_fails_loudly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "config.txt").write_text(
-                "IBKR_FLEX_TOKEN=98765432109876543210\n", encoding="utf-8"
+                "IBKR_FLEX_TOKEN=98765432109876543210\n",
+                encoding="utf-8",
             )
-            violations = PRIVACY_MODULE.scan_repository(root, use_git=False)
-            self.assertTrue(any("IBKR_FLEX_TOKEN" in item for item in violations))
+            result = _run_guard(root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("IBKR_FLEX_TOKEN", result.stderr)
 
 
 if __name__ == "__main__":
