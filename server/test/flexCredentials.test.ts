@@ -13,19 +13,19 @@ function makeCtx(envPath: string): ApiContext {
   };
 }
 
-test("保存 Flex 凭证：写入 .env 并更新健康状态", () => {
+test("保存 Flex 凭证：写入 .env 并更新健康状态", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flexcred-"));
   const envPath = path.join(dir, ".env");
   fs.writeFileSync(envPath, "IBKR_PORT=8000\nIBKR_FLEX_TOKEN=your_flex_token_here\n");
   const ctx = makeCtx(envPath);
-  assert.equal((handleHealth(ctx).body as { hasFlexCredentials: boolean }).hasFlexCredentials, false);
+  assert.equal(((await handleHealth(ctx)).body as { hasFlexCredentials: boolean }).hasFlexCredentials, false);
   const res = handleSaveFlexCredentials(ctx, { token: "abc123", queryId: "456" });
   assert.equal(res.status, 200);
   const content = fs.readFileSync(envPath, "utf8");
   assert.match(content, /^IBKR_PORT=8000$/m);
   assert.match(content, /^IBKR_FLEX_TOKEN=abc123$/m);
   assert.match(content, /^IBKR_FLEX_QUERY_ID=456$/m);
-  assert.equal((handleHealth(ctx).body as { hasFlexCredentials: boolean }).hasFlexCredentials, true);
+  assert.equal(((await handleHealth(ctx)).body as { hasFlexCredentials: boolean }).hasFlexCredentials, true);
 });
 
 test("保存 Flex 凭证：拒绝非法输入（防止 .env 注入）", () => {
@@ -58,6 +58,6 @@ test("1025 限流：进入冷却，冷却期内不再访问 IBKR，health 返回
   const second = await handlePreviewFlexSync(ctx);
   assert.equal(second.status, 429);
   assert.equal(calls, 1, "冷却期内不应再次请求 IBKR");
-  const until = (handleHealth(ctx).body as { flexCooldownUntil: string | null }).flexCooldownUntil;
+  const until = ((await handleHealth(ctx)).body as { flexCooldownUntil: string | null }).flexCooldownUntil;
   assert.ok(until && Date.parse(until) > Date.now());
 });

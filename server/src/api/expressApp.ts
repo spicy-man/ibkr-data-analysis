@@ -36,54 +36,54 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
   app.use(express.json({ limit: "30mb" }));
   app.use(express.text({ type: ["application/xml", "text/xml"], limit: "30mb" }));
 
-  app.get("/api/health", (_req, res) => {
-    sendResult(res, handleHealth(ctx));
+  app.get("/api/health", async (_req, res) => {
+    sendResult(res, await handleHealth(ctx));
   });
 
-  app.get("/api/settings", (_req, res) => {
-    sendResult(res, handleGetSettings(ctx));
+  app.get("/api/settings", async (_req, res) => {
+    sendResult(res, await handleGetSettings(ctx));
   });
 
-  app.put("/api/settings/cutoff-date", (req, res) => {
-    sendResult(res, handleSetCutoffDate(ctx, req.body));
+  app.put("/api/settings/cutoff-date", async (req, res) => {
+    sendResult(res, await handleSetCutoffDate(ctx, req.body));
   });
 
-  app.get("/api/portfolio", (req, res) => {
-    sendResult(res, handleGetPortfolio(ctx, queryCutoff(req)));
+  app.get("/api/portfolio", async (req, res) => {
+    sendResult(res, await handleGetPortfolio(ctx, queryCutoff(req)));
   });
 
-  app.get("/api/calendar", (req, res) => {
-    sendResult(res, handleGetCalendar(ctx, queryCutoff(req)));
+  app.get("/api/calendar", async (req, res) => {
+    sendResult(res, await handleGetCalendar(ctx, queryCutoff(req)));
   });
 
-  app.get("/api/symbols/:underlyingConid/ledger", (req, res) => {
+  app.get("/api/symbols/:underlyingConid/ledger", async (req, res) => {
     const conid = String(req.params.underlyingConid ?? "");
-    sendResult(res, handleGetSymbolLedger(ctx, conid, queryCutoff(req)));
+    sendResult(res, await handleGetSymbolLedger(ctx, conid, queryCutoff(req)));
   });
 
-  app.get("/api/imports", (_req, res) => {
-    sendResult(res, handleListImports(ctx));
+  app.get("/api/imports", async (_req, res) => {
+    sendResult(res, await handleListImports(ctx));
   });
 
-  app.post("/api/imports/xml", (req, res) => {
-    sendResult(res, handleImportXml(ctx, req.body));
+  app.post("/api/imports/xml", async (req, res) => {
+    sendResult(res, await handleImportXml(ctx, req.body));
   });
 
   app.put("/api/settings/flex-credentials", (req, res) => {
     sendResult(res, handleSaveFlexCredentials(ctx, req.body));
   });
 
-  app.post("/api/imports/preview", (req, res) => {
+  app.post("/api/imports/preview", async (req, res) => {
     try {
-      sendResult(res, handlePreviewXml(ctx, req.body));
+      sendResult(res, await handlePreviewXml(ctx, req.body));
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "Unexpected preview error" });
     }
   });
 
-  app.post("/api/imports/confirm", (req, res) => {
+  app.post("/api/imports/confirm", async (req, res) => {
     try {
-      sendResult(res, handleConfirmImport(ctx, req.body));
+      sendResult(res, await handleConfirmImport(ctx, req.body));
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "Unexpected import error" });
     }

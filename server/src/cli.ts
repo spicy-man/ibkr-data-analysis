@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isValidIsoDate, loadConfig, loadDotEnv } from "./config.ts";
-import { SQLiteRepository } from "./db/repository.ts";
+import { openLocalRepository } from "./db/local.ts";
 import { computePortfolioCostBasis } from "./engine/costBasis.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -10,7 +10,7 @@ const repoRoot = path.resolve(__dirname, "../..");
 
 loadDotEnv(path.join(repoRoot, ".env"));
 const config = loadConfig();
-const repo = new SQLiteRepository(config.dbPath, config.archiveDir);
+const repo = openLocalRepository(config, { kind: "standalone" });
 
 const [command, ...args] = process.argv.slice(2);
 
@@ -23,7 +23,7 @@ try {
       for (const fileArg of args) {
         const resolved = path.resolve(fileArg);
         const xmlBytes = fs.readFileSync(resolved);
-        const summary = repo.importFlexXml(xmlBytes, "manual_file");
+        const summary = await repo.importFlexXml(xmlBytes, "manual_file");
         console.log(
           JSON.stringify({
             file: path.basename(resolved),
@@ -43,13 +43,9 @@ try {
     if (cutoffArg && !isValidIsoDate(cutoffArg)) {
       throw new Error(`Invalid cutoffDate '${cutoffArg}': expected YYYY-MM-DD`);
     }
-    const effectiveCutoff = cutoffArg ?? repo.getSetting("cutoff_date") ?? config.defaultCutoffDate;
-    const summary = computePortfolioCostBasis(
-      repo.getLatestPositions(),
-      repo.listTrades(effectiveCutoff ?? undefined),
-      repo.listCashTransactions(effectiveCutoff ?? undefined),
-      effectiveCutoff,
-    );
+    const effectiveCutoff = cutoffArg ?? await repo.getSetting("cutoff_date") ?? config.defaultCutoffDate;
+    const { positions, trades, cash } = await repo.readActivity(effectiveCutoff ?? undefined);
+    const summary = computePortfolioCostBasis(positions, trades, cash, effectiveCutoff);
     console.log(
       JSON.stringify(
         {

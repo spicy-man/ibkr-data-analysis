@@ -1,3 +1,4 @@
+import type { ActivitySnapshot, AnalysisRepository } from "./analysisRepository.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -126,7 +127,7 @@ function diffFields(
   return out;
 }
 
-export class SQLiteRepository {
+export class SQLiteRepository implements AnalysisRepository {
   readonly #db: DatabaseSync;
   readonly #archiveDir: string | null;
 
@@ -156,8 +157,8 @@ export class SQLiteRepository {
     return target;
   }
 
-  previewFlexXml(xmlInput: string | Buffer): ImportPreview {
-    const buffer = typeof xmlInput === "string" ? Buffer.from(xmlInput, "utf8") : xmlInput;
+  previewFlexXml(xmlInput: string | Uint8Array): ImportPreview {
+    const buffer = typeof xmlInput === "string" ? Buffer.from(xmlInput, "utf8") : Buffer.from(xmlInput.buffer, xmlInput.byteOffset, xmlInput.byteLength);
     const report = parseFlexXml(buffer);
     const alreadyImported =
       this.#db.prepare("SELECT 1 AS x FROM raw_xml_imports WHERE sha256 = ?").get(report.sha256) !==
@@ -289,12 +290,12 @@ export class SQLiteRepository {
   }
 
   importFlexXml(
-    xmlInput: string | Buffer,
+    xmlInput: string | Uint8Array,
     sourceType: ImportSourceType = "manual_file",
     options: { readonly overwrite?: boolean } = {},
   ): ImportSummary {
     const overwrite = options.overwrite === true;
-    const buffer = typeof xmlInput === "string" ? Buffer.from(xmlInput, "utf8") : xmlInput;
+    const buffer = typeof xmlInput === "string" ? Buffer.from(xmlInput, "utf8") : Buffer.from(xmlInput.buffer, xmlInput.byteOffset, xmlInput.byteLength);
     const report = parseFlexXml(buffer);
     const archivedPath = this.#archiveXml(buffer, report);
     const nowIso = new Date().toISOString();
@@ -536,6 +537,22 @@ export class SQLiteRepository {
     } catch (err) {
       this.#db.exec("ROLLBACK");
       throw err;
+    }
+  }
+
+  readActivity(sinceDate?: string, includePositions = true): ActivitySnapshot {
+    this.#db.exec("BEGIN");
+    try {
+      const snapshot = {
+        positions: includePositions ? this.getLatestPositions() : [],
+        trades: this.listTrades(sinceDate),
+        cash: this.listCashTransactions(sinceDate),
+      };
+      this.#db.exec("COMMIT");
+      return snapshot;
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
     }
   }
 

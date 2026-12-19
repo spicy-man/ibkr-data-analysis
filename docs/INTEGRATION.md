@@ -2,6 +2,8 @@
 
 本项目独立验证 IBKR 持仓分析。主项目保留 NAV 同步，原持仓模块已在 [Family Fund PR #79](https://github.com/spicy-man/family-fund-manager/pull/79) 撤销。现阶段两个仓库独立交付，参考主项目的 Flex 协议，不依赖主仓源码、运行环境或数据库。
 
+目标为一个 Worker 绑定基金库和分析库。账本隔离、子账户分组和 NAV 与持仓查询的分阶段安排见[开发计划](DEVELOPMENT_PLAN.md)。
+
 ## 开发边界
 
 - 下载层只负责取得报表。解析层将持仓、交易和现金流水标准化，显式报告不支持的记录。仅有 NAV 的报表不足以生成持仓分析。
