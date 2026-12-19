@@ -130,3 +130,37 @@ test("fetchFlexStatement retries SendRequest on transient 1001", async () => {
   assert.equal(sendCalls, 3);
   assert.ok(buf.toString("utf8").includes("<FlexQueryResponse"));
 });
+
+test("fetchFlexStatement keeps polling GetStatement on 1019 until ready", async () => {
+  const sampleXml = fs.readFileSync(FIXTURE_XML, "utf8");
+  let getCalls = 0;
+  const slept: number[] = [];
+  const mockFetch: typeof fetch = async (input) => {
+    if (/SendRequest/.test(String(input))) {
+      return new Response(
+        "<FlexStatementResponse><Status>Success</Status><ReferenceCode>R1</ReferenceCode><Url>https://gdcdyn.interactivebrokers.com/Universal/servlet/FlexStatementService.GetStatement</Url></FlexStatementResponse>",
+        { status: 200 },
+      );
+    }
+    getCalls += 1;
+    if (getCalls <= 10) {
+      return new Response(
+        "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1019</ErrorCode><ErrorMessage>in progress</ErrorMessage></FlexStatementResponse>",
+        { status: 200 },
+      );
+    }
+    return new Response(sampleXml, { status: 200 });
+  };
+  const buf = await fetchFlexStatement({
+    token: "synthetic-token",
+    queryId: "synthetic-query",
+    fetchImpl: mockFetch,
+    sleepImpl: async (ms) => {
+      slept.push(ms);
+    },
+  });
+  assert.equal(getCalls, 11);
+  assert.equal(slept.length, 10);
+  assert.ok(slept.every((ms) => ms === 10_000));
+  assert.ok(buf.toString("utf8").includes("<FlexQueryResponse"));
+});

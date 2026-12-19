@@ -25,6 +25,10 @@ export interface FlexClientOptions {
   readonly fetchImpl?: typeof fetch;
   readonly maxRetries?: number;
   readonly retryDelayMs?: number;
+  /** GetStatement 轮询间隔（毫秒），默认沿用 retryDelayMs，否则 10 秒 */
+  readonly pollIntervalMs?: number;
+  /** GetStatement 最多轮询次数，默认 18 次（约 3 分钟） */
+  readonly maxPolls?: number;
   readonly sleepImpl?: (ms: number) => Promise<void>;
 }
 
@@ -58,6 +62,8 @@ export async function fetchFlexStatement(options: FlexClientOptions): Promise<Bu
   const maxRetries = options.maxRetries ?? 5;
   const retryDelayMs = options.retryDelayMs ?? 3000;
   const sleep = options.sleepImpl ?? defaultSleep;
+  const pollIntervalMs = options.pollIntervalMs ?? options.retryDelayMs ?? 10_000;
+  const maxPolls = options.maxPolls ?? 18;
 
   const sendUrl = new URL(SEND_REQUEST_URL);
   sendUrl.searchParams.set("t", token);
@@ -94,7 +100,7 @@ export async function fetchFlexStatement(options: FlexClientOptions): Promise<Bu
     throw new FlexApiError("Refusing unexpected non-IBKR statement download URL");
   }
 
-  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+  for (let attempt = 0; attempt <= maxPolls; attempt += 1) {
     const getUrl = new URL(getBaseUrl);
     getUrl.searchParams.set("q", refCode);
     getUrl.searchParams.set("t", token);
@@ -116,8 +122,8 @@ export async function fetchFlexStatement(options: FlexClientOptions): Promise<Bu
     const status = extractTag(bodyText, "Status");
     const code = extractTag(bodyText, "ErrorCode");
     const msg = extractTag(bodyText, "ErrorMessage") ?? "Unexpected GetStatement response";
-    if (status === "Fail" && code && RETRYABLE_ERROR_CODES.has(code) && attempt < maxRetries) {
-      await sleep(retryDelayMs * (attempt + 1));
+    if (status === "Fail" && code && RETRYABLE_ERROR_CODES.has(code) && attempt < maxPolls) {
+      await sleep(pollIntervalMs);
       continue;
     }
     throw new FlexApiError(`Flex GetStatement failed (${code ?? "no-code"}): ${msg}`, code);

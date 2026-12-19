@@ -181,7 +181,7 @@ export function App() {
               void dashboardStore.syncFlex();
             }}
           >
-            {state.syncing ? "同步中..." : "同步 Flex API"}
+            {state.syncing ? "报表生成中，最多约 3 分钟…" : "同步 Flex API"}
           </button>
         </div>
       </header>
