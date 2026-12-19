@@ -100,3 +100,33 @@ test("fetchFlexStatement rejects missing credentials and non-IBKR download URLs"
     /unexpected non-IBKR/,
   );
 });
+
+test("fetchFlexStatement retries SendRequest on transient 1001", async () => {
+  const sampleXml = fs.readFileSync(FIXTURE_XML, "utf8");
+  let sendCalls = 0;
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (/SendRequest/.test(url)) {
+      sendCalls += 1;
+      if (sendCalls < 3) {
+        return new Response(
+          "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1001</ErrorCode><ErrorMessage>busy</ErrorMessage></FlexStatementResponse>",
+          { status: 200 },
+        );
+      }
+      return new Response(
+        "<FlexStatementResponse><Status>Success</Status><ReferenceCode>R1</ReferenceCode><Url>https://gdcdyn.interactivebrokers.com/Universal/servlet/FlexStatementService.GetStatement</Url></FlexStatementResponse>",
+        { status: 200 },
+      );
+    }
+    return new Response(sampleXml, { status: 200 });
+  };
+  const buf = await fetchFlexStatement({
+    token: "synthetic-token",
+    queryId: "synthetic-query",
+    fetchImpl: mockFetch,
+    sleepImpl: async () => {},
+  });
+  assert.equal(sendCalls, 3);
+  assert.ok(buf.toString("utf8").includes("<FlexQueryResponse"));
+});
