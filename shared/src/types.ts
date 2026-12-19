@@ -83,7 +83,19 @@ export interface CashTransactionRecord {
   readonly description: string;
 }
 
+export interface SectionState {
+  readonly accountId: string;
+  readonly from: string | null;
+  readonly to: string | null;
+  readonly section: "OpenPositions" | "Trades" | "CashTransactions";
+  readonly status: "missing" | "invalid" | "empty" | "complete";
+  readonly accepted: number;
+  readonly isolated: number;
+  readonly snapshotDate: string | null;
+}
+
 export interface ParsedFlexReport {
+  readonly sections: readonly SectionState[];
   readonly sha256: string;
   readonly queryName: string;
   readonly generatedAt: string;
@@ -143,6 +155,9 @@ export interface ImportPositionDiffItem {
 }
 
 export interface ImportPreview {
+  readonly sections: readonly SectionState[];
+  readonly revision: string;
+  readonly sameDayChanges: readonly string[];
   readonly sha256: string;
   readonly alreadyImported: boolean;
   readonly statementFrom: string | null;
@@ -198,14 +213,21 @@ export interface MergedPositionRow {
   readonly stockOtherFees: string;
   readonly totalCommissions: string;
   readonly netDilutionOffset: string;
-  readonly dilutedTotalCost: string;
+  readonly dilutedTotalCost: string | null;
   readonly dilutedUnitCost: string | null;
   readonly openOptions: readonly PositionSnapshot[];
   readonly tradeCount: number;
   readonly cashEventCount: number;
 }
 
+export interface ImportIntegrity {
+  readonly unavailable: boolean;
+  readonly snapshotDates: Readonly<Record<string, string>>;
+  readonly issues: readonly string[];
+}
+
 export interface PortfolioSummary {
+  readonly integrity?: ImportIntegrity;
   readonly cutoffDate: string | null;
   readonly asOfDate: string | null;
   readonly openPositions: readonly MergedPositionRow[];
@@ -218,7 +240,7 @@ export interface PortfolioSummary {
   readonly totalDividends: string;
   readonly totalWithholdingTax: string;
   readonly totalStockOtherFees: string;
-  readonly totalDilutedCost: string;
+  readonly totalDilutedCost: string | null;
   readonly accountLevelFees: string;
   readonly accountLevelInterest: string;
   readonly accountLevelDeposits: string;

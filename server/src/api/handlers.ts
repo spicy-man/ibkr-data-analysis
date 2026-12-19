@@ -23,6 +23,7 @@ export interface ApiContext {
 }
 
 export interface PendingImport {
+  readonly revision: string;
   readonly owner: AnalysisRepository;
   readonly buffer: Buffer;
   readonly sourceType: "manual_file" | "flex_api";
@@ -65,7 +66,7 @@ async function flexErrorResult(ctx: ApiContext, err: FlexApiError, queryId: stri
 const PENDING_TTL_MS = 30 * 60 * 1000;
 const PENDING_MAX = 20;
 
-function stagePending(ctx: ApiContext, buffer: Buffer, sourceType: PendingImport["sourceType"]): string {
+function stagePending(ctx: ApiContext, buffer: Buffer, sourceType: PendingImport["sourceType"], revision: string): string {
   const map = (ctx.pendingImports ??= new Map());
   const now = Date.now();
   for (const [id, p] of map) {
@@ -77,7 +78,7 @@ function stagePending(ctx: ApiContext, buffer: Buffer, sourceType: PendingImport
     map.delete(oldest);
   }
   const id = crypto.randomUUID();
-  map.set(id, { owner: ctx.repo, buffer, sourceType, createdAt: now });
+  map.set(id, { owner: ctx.repo, buffer, revision, sourceType, createdAt: now });
   return id;
 }
 
@@ -147,8 +148,9 @@ export async function handleGetPortfolio(ctx: ApiContext, cutoffOverride?: strin
   if (error) return error;
 
   const effectiveCutoff = cutoffDate || null;
-  const { positions, trades, cash } = await ctx.repo.readActivity(effectiveCutoff ?? undefined);
-  const summary = computePortfolioCostBasis(positions, trades, cash, effectiveCutoff);
+  const { positions, trades, cash, integrity } = await ctx.repo.readActivity(effectiveCutoff ?? undefined);
+  if (integrity?.unavailable) return { status: 409, body: { error: "缺少可信持仓快照，请核对导入区段。旧库请先使用 rebuild-copy 重建副本", integrity } };
+  const summary = computePortfolioCostBasis(positions, trades, cash, effectiveCutoff, integrity);
   return { status: 200, body: summary };
 }
 
@@ -335,7 +337,7 @@ export async function handlePreviewXml(ctx: ApiContext, xmlInput: unknown): Prom
   try {
     const buffer = Buffer.from(xml, "utf8");
     const preview = await ctx.repo.previewFlexXml(buffer);
-    const pendingId = stagePending(ctx, buffer, "manual_file");
+    const pendingId = stagePending(ctx, buffer, "manual_file", preview.revision);
     return { status: 200, body: { pendingId, preview } };
   } catch (err) {
     if (err instanceof FlexParseError) return { status: 400, body: { error: err.message } };
@@ -352,7 +354,7 @@ export async function handlePreviewFlexSync(ctx: ApiContext): Promise<ApiResult>
       ? await ctx.flexFetch()
       : await fetchFlexStatement({ token: ctx.config.flexToken, queryId });
     const preview = await ctx.repo.previewFlexXml(buffer);
-    const pendingId = stagePending(ctx, buffer, "flex_api");
+    const pendingId = stagePending(ctx, buffer, "flex_api", preview.revision);
     return { status: 200, body: { pendingId, preview } };
   } catch (err) {
     if (err instanceof FlexApiError) return flexErrorResult(ctx, err, queryId);
@@ -371,8 +373,14 @@ export async function handleConfirmImport(ctx: ApiContext, body: unknown): Promi
   }
   ctx.pendingImports?.delete(pendingId);
   try {
+    const preview = await ctx.repo.previewFlexXml(pending.buffer);
+    if (preview.revision !== pending.revision) {
+      const nextId = stagePending(ctx, pending.buffer, pending.sourceType, preview.revision);
+      return { status: 409, body: { error: "账本已更新，请重新确认", pendingId: nextId, preview } };
+    }
     const summary = await ctx.repo.importFlexXml(pending.buffer, pending.sourceType, {
-      overwrite: b.overwrite === true,
+      revision: preview.revision,
+      overwrite: typeof b.overwrite === "boolean" ? b.overwrite : undefined,
     });
     return { status: 200, body: summary };
   } catch (err) {

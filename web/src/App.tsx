@@ -16,7 +16,7 @@ function PositionTable({
   onSelect: (conid: string, symbol: string) => void;
 }) {
   const [selected, select] = useState<string | null>(null);
-  const active = rows.find(row => row.underlyingConid === selected && row.direction === "LONG");
+  const active = rows.find(row => row.underlyingConid === selected && row.direction === "LONG" && row.dilutedUnitCost !== null);
   if (rows.length === 0) {
     return <div className="empty-state">{emptyText}</div>;
   }
@@ -80,7 +80,7 @@ function PositionTable({
                 </td>
                 <td className={pnlClassName(row.dilutedUnitCost)}>
                   <strong>{formatMoney(row.dilutedUnitCost)}</strong>
-                  {row.direction === "LONG" && (
+                  {row.direction === "LONG" && row.dilutedUnitCost !== null && (
                     <button className="sim-open" aria-label={row.underlyingSymbol + " 摊薄推演"}
                       onClick={event => {
                         event.stopPropagation();
@@ -115,8 +115,8 @@ export function App({ ledgers, selected, selectLedger }: {
       : null;
 
   const tabs: ReadonlyArray<{ id: ActiveTab; label: string }> = [
-    { id: "open", label: `当前合并持仓 (${portfolio?.openPositions.length ?? 0})` },
-    { id: "closed", label: `已清仓 / 纯期权 (${portfolio?.closedOrOptionOnly.length ?? 0})` },
+    { id: "open", label: `当前合并持仓 (${state.unavailable ? "待核" : portfolio?.openPositions.length ?? 0})` },
+    { id: "closed", label: `已清仓 / 纯期权 (${state.unavailable ? "待核" : portfolio?.closedOrOptionOnly.length ?? 0})` },
     { id: "calendar", label: `日历流水 (${state.calendar.length})` },
     { id: "imports", label: `导入记录 (${state.imports.length})` },
   ];
@@ -234,6 +234,8 @@ export function App({ ledgers, selected, selectLedger }: {
         </div>
       )}
 
+      {portfolio?.integrity?.issues.map(issue =>
+        <div role="alert" className="banner banner-info" key={issue}>{issue}，仅展示已收录分项，暂停摊薄和推演。</div>)}
       {portfolio && (
         <section className="kpi-grid">
           <div className="kpi-card">
@@ -292,6 +294,8 @@ export function App({ ledgers, selected, selectLedger }: {
       <section className="panel">
         {state.loading && !portfolio ? (
           <div className="empty-state">正在加载本地账本...</div>
+        ) : state.unavailable && (state.activeTab === "open" || state.activeTab === "closed") ? (
+          <div role="alert" className="empty-state">缺少可信持仓快照，暂不判断清仓。{state.unavailable.issues.join("；")}</div>
         ) : state.activeTab === "open" ? (
           <PositionTable
             rows={portfolio?.openPositions ?? []}

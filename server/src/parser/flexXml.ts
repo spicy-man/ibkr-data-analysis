@@ -6,6 +6,7 @@ import type {
   CashTransactionRecord,
   ParsedFlexReport,
   ParsedWarning,
+  SectionState,
   PositionSnapshot,
   TradeRecord,
 } from "../../../shared/src/types.ts";
@@ -22,6 +23,8 @@ export class FlexParseError extends Error {
     this.name = "FlexParseError";
   }
 }
+
+class ReportConflict extends FlexParseError {}
 
 function parseIsoDate(
   raw: string | undefined,
@@ -42,12 +45,12 @@ function parseIsoDate(
     text = text.split(" ", 1)[0]?.trim() ?? "";
   }
   if (/^\d{8}$/.test(text)) {
-    return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
+    text = `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
   }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text) && Number.isFinite(Date.parse(text)) && new Date(text).toISOString().startsWith(text)) {
     return text;
   }
-  throw new FlexParseError(`Invalid date '${raw}' for attribute '${fieldName}'`);
+  throw new FlexParseError(`Invalid date for attribute '${fieldName}'`);
 }
 
 function parseNumericString(
@@ -64,15 +67,9 @@ function parseNumericString(
   }
   try {
     return formatDecimal(parseDecimal(text));
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new FlexParseError(`Invalid decimal '${raw}' for attribute '${fieldName}': ${detail}`);
+  } catch {
+    throw new FlexParseError(`Invalid decimal for attribute '${fieldName}'`);
   }
-}
-
-function deterministicId(prefix: string, parts: readonly string[]): string {
-  const digest = crypto.createHash("sha256").update(parts.join("|"), "utf8").digest("hex");
-  return `${prefix}_${digest.slice(0, 24)}`;
 }
 
 function resolveUnderlying(
@@ -98,7 +95,7 @@ function resolveUnderlying(
 
 type Attributes = Record<string, string>;
 interface Statement {
-  hasAnalysis: boolean;
+  sections: Set<string>;
   attrs: Attributes;
   positions: Attributes[];
   trades: Attributes[];
@@ -112,37 +109,49 @@ function readStatements(xml: string, allowed?: readonly string[]) {
   const statements: Statement[] = [];
   let current: Statement | undefined;
   let depth = 0;
+  const stack: string[] = [];
+  const rows = new Map([["OpenPositions", "OpenPosition"], ["Trades", "Trade"], ["CashTransactions", "CashTransaction"]]);
+  const checkText = (text: string) => {
+    if (rows.has(stack.at(-1) ?? "") && text.trim()) invalid();
+  };
+  parser.on("text", checkText);
+  parser.on("cdata", checkText);
   const invalid = () => { throw new FlexParseError("无效的 Flex XML 报表"); };
   parser.on("error", invalid);
   parser.on("doctype", invalid);
   parser.on("opentag", ({ name, attributes }) => {
+    const parent = stack.at(-1) ?? "";
+    stack.push(name);
+    if (rows.has(parent) && rows.get(parent) !== name) invalid();
     if (depth++ === 0) {
       if (name !== "FlexQueryResponse") invalid();
       rootAttrs = attributes;
     }
     if (name === "FlexStatement") {
       if (current) invalid();
-      current = { hasAnalysis: false, attrs: attributes, positions: [], trades: [], cash: [] };
+      current = { sections: new Set(), attrs: attributes, positions: [], trades: [], cash: [] };
       statements.push(current);
     }
     const id = attributes.accountId?.trim();
-    if (allowed && (id !== undefined || name === "FlexStatement")) {
-      if (!id || !allowed.includes(id) || (current && current.attrs.accountId?.trim() !== id)) {
+    if (id !== undefined || name === "FlexStatement") {
+      if (!id || (allowed && !allowed.includes(id)) || (current && current.attrs.accountId?.trim() !== id)) {
         throw new FlexParseError("报表账户不在当前账本范围内或与所属分户不符，已拒绝整份报表");
       }
     }
     if (current && (name === "OpenPositions" || name === "Trades" || name === "CashTransactions")) {
-      current.hasAnalysis = true;
+      if (parent !== "FlexStatement" || current.sections.has(name)) invalid();
+      current.sections.add(name);
     }
     if (name === "OpenPosition" || name === "Trade" || name === "CashTransaction") {
       if (!current) return invalid();
-      current.hasAnalysis = true;
+      if (rows.get(parent) !== name) return invalid();
       if (name === "OpenPosition") current.positions.push(attributes);
       else if (name === "Trade") current.trades.push(attributes);
       else current.cash.push(attributes);
     }
   });
   parser.on("closetag", ({ name }) => {
+    stack.pop();
     depth--;
     if (name === "FlexStatement") current = undefined;
   });
@@ -178,9 +187,20 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
   const trades: TradeRecord[] = [];
   const cashTransactions: CashTransactionRecord[] = [];
   const warnings: ParsedWarning[] = [];
+  const sections: SectionState[] = [];
+  const seen = new Map<string, string>();
+  function addUnique<T>(target: T[], key: string, row: T) {
+    const value = JSON.stringify(row);
+    if (seen.has(key)) {
+      if (seen.get(key) !== value) throw new ReportConflict("同一报表存在冲突记录，请核对后重新导入");
+      return;
+    }
+    seen.set(key, value);
+    target.push(row);
+  }
 
   for (const statement of statements) {
-    if (mode === "import" && !statement.hasAnalysis) {
+    if (mode === "import" && !statement.sections.size) {
       throw new FlexParseError("分户报表缺少持仓、交易或现金区段，请选择持仓分析查询");
     }
     const stmtAttrs = statement.attrs;
@@ -198,241 +218,277 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
     if (stmtFrom) fromDates.push(stmtFrom);
     if (stmtTo) toDates.push(stmtTo);
 
+    if (stmtFrom && stmtTo && stmtFrom > stmtTo) throw new FlexParseError("报表日期区间无效");
+    const start = [positions.length, trades.length, cashTransactions.length] as const;
+    const warningStart = warnings.length;
+    const damaged = new Set<string>();
+    function isolate(error: unknown, attrs: Attributes, section: string) {
+      if (!(error instanceof FlexParseError) || error instanceof ReportConflict) throw error;
+      damaged.add(section);
+      warnings.push({ accountId, section, reason: error.message, symbol: attrs.symbol || null,
+        currency: attrs.currency || null, rawId: attrs.tradeID || attrs.transactionID || attrs.conid || null });
+    }
     for (const attrs of statement.positions) {
-      const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();
-      if (level && level !== "SUMMARY") continue;
+      try {
+        const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();
+        if (level && level !== "SUMMARY") continue;
 
-      const rowAccount = (attrs.accountId ?? "").trim() || accountId;
-      const symbol = (attrs.symbol ?? "").trim();
-      const currency = (attrs.currency ?? "").trim().toUpperCase();
-      const conid = (attrs.conid ?? "").trim();
+        const rowAccount = (attrs.accountId ?? "").trim() || accountId;
+        const symbol = (attrs.symbol ?? "").trim();
+        const currency = (attrs.currency ?? "").trim().toUpperCase();
+        const conid = (attrs.conid ?? "").trim();
 
-      if (currency !== REQUIRED_CURRENCY) {
-        warnings.push({
-          accountId: rowAccount,
-          section: "OpenPositions",
-          reason: `Skipped non-USD position (currency=${currency || "EMPTY"})`,
-          symbol: symbol || null,
-          currency: currency || null,
-          rawId: conid || null,
-        });
-        continue;
-      }
+        if (!currency) throw new FlexParseError("缺少 currency");
+        if (currency !== REQUIRED_CURRENCY) {
+          warnings.push({
+            accountId: rowAccount,
+            section: "OpenPositions",
+            reason: `Skipped non-USD position (currency=${currency || "EMPTY"})`,
+            symbol: symbol || null,
+            currency: currency || null,
+            rawId: conid || null,
+          });
+          continue;
+        }
 
-      const rawCategory = (attrs.assetCategory ?? "").trim().toUpperCase();
-      if (!SUPPORTED_ASSET_CATEGORIES.has(rawCategory)) {
-        warnings.push({
-          accountId: rowAccount,
-          section: "OpenPositions",
-          reason: `Skipped unsupported assetCategory=${rawCategory || "EMPTY"}`,
-          symbol: symbol || null,
-          currency,
-          rawId: conid || null,
-        });
-        continue;
-      }
+        const rawCategory = (attrs.assetCategory ?? "").trim().toUpperCase();
+        if (!rawCategory) throw new FlexParseError("缺少 assetCategory");
+        if (!SUPPORTED_ASSET_CATEGORIES.has(rawCategory)) {
+          warnings.push({
+            accountId: rowAccount,
+            section: "OpenPositions",
+            reason: `Skipped unsupported assetCategory=${rawCategory || "EMPTY"}`,
+            symbol: symbol || null,
+            currency,
+            rawId: conid || null,
+          });
+          continue;
+        }
 
-      if (!conid) {
-        throw new FlexParseError(`OpenPosition for '${symbol}' is missing required 'conid'`);
-      }
+        if (!conid) {
+          throw new FlexParseError(`OpenPosition for '${symbol}' is missing required 'conid'`);
+        }
 
-      const snapshotDate = parseIsoDate(attrs.reportDate, "reportDate", false) ?? stmtTo;
-      if (!snapshotDate) {
-        throw new FlexParseError(
-          `OpenPosition for '${symbol}' is missing both 'reportDate' and statement 'toDate'`,
+        const snapshotDate = parseIsoDate(attrs.reportDate, "reportDate", false) ?? stmtTo;
+        if (!snapshotDate) {
+          throw new FlexParseError(
+            `OpenPosition for '${symbol}' is missing both 'reportDate' and statement 'toDate'`,
+          );
+        }
+
+        const category = rawCategory as AssetCategory;
+        const { underlyingConid, underlyingSymbol } = resolveUnderlying(
+          category,
+          conid,
+          symbol,
+          (attrs.underlyingConid ?? "").trim(),
+          (attrs.underlyingSymbol ?? "").trim(),
         );
-      }
 
-      const category = rawCategory as AssetCategory;
-      const { underlyingConid, underlyingSymbol } = resolveUnderlying(
-        category,
-        conid,
-        symbol,
-        (attrs.underlyingConid ?? "").trim(),
-        (attrs.underlyingSymbol ?? "").trim(),
-      );
-
-      const defaultMult = category === "OPT" ? "100" : "1";
-      const strikeRaw = (attrs.strike ?? "").trim();
-      positions.push({
-        snapshotDate,
-        accountId: rowAccount,
-        assetCategory: category,
-        conid,
-        underlyingConid,
-        symbol,
-        underlyingSymbol,
-        quantity: parseNumericString(attrs.position, "position"),
-        costBasisMoney: parseNumericString(attrs.costBasisMoney, "costBasisMoney", "0"),
-        costBasisPrice: parseNumericString(attrs.costBasisPrice, "costBasisPrice", "0"),
-        markPrice: parseNumericString(attrs.markPrice, "markPrice", "0"),
-        marketValue: parseNumericString(attrs.positionValue, "positionValue", "0"),
-        fifoPnlUnrealized: parseNumericString(attrs.fifoPnlUnrealized, "fifoPnlUnrealized", "0"),
-        currency,
-        putCall: (attrs.putCall ?? "").trim().toUpperCase() || null,
-        strike: strikeRaw ? parseNumericString(strikeRaw, "strike") : null,
-        expiry: parseIsoDate(attrs.expiry, "expiry", false),
-        multiplier: parseNumericString(attrs.multiplier, "multiplier", defaultMult),
-      });
+        if (stmtTo && snapshotDate > stmtTo) throw new FlexParseError("reportDate 晚于 toDate");
+        const defaultMult = category === "OPT" ? "100" : "1";
+        const strikeRaw = (attrs.strike ?? "").trim();
+        addUnique(positions, JSON.stringify(["position", accountId, snapshotDate, conid]), {
+          snapshotDate,
+          accountId: rowAccount,
+          assetCategory: category,
+          conid,
+          underlyingConid,
+          symbol,
+          underlyingSymbol,
+          quantity: parseNumericString(attrs.position, "position"),
+          costBasisMoney: parseNumericString(attrs.costBasisMoney, "costBasisMoney"),
+          costBasisPrice: parseNumericString(attrs.costBasisPrice, "costBasisPrice", "0"),
+          markPrice: parseNumericString(attrs.markPrice, "markPrice", "0"),
+          marketValue: parseNumericString(attrs.positionValue, "positionValue", "0"),
+          fifoPnlUnrealized: parseNumericString(attrs.fifoPnlUnrealized, "fifoPnlUnrealized", "0"),
+          currency,
+          putCall: (attrs.putCall ?? "").trim().toUpperCase() || null,
+          strike: strikeRaw ? parseNumericString(strikeRaw, "strike") : null,
+          expiry: parseIsoDate(attrs.expiry, "expiry", false),
+          multiplier: parseNumericString(attrs.multiplier, "multiplier", defaultMult),
+        });
+      } catch (error) { isolate(error, attrs, "OpenPositions"); }
     }
 
     for (const attrs of statement.trades) {
-      const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();
-      if (!ALLOWED_TRADE_LEVELS.has(level)) continue;
+      try {
+        const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();
+        if (!ALLOWED_TRADE_LEVELS.has(level)) continue;
 
-      const rowAccount = (attrs.accountId ?? "").trim() || accountId;
-      const symbol = (attrs.symbol ?? "").trim();
-      const currency = (attrs.currency ?? "").trim().toUpperCase();
-      const rawTradeId = (attrs.tradeID ?? "").trim();
+        const rowAccount = (attrs.accountId ?? "").trim() || accountId;
+        const symbol = (attrs.symbol ?? "").trim();
+        const currency = (attrs.currency ?? "").trim().toUpperCase();
+        const rawTradeId = (attrs.tradeID ?? "").trim();
 
-      if (currency !== REQUIRED_CURRENCY) {
-        warnings.push({
-          accountId: rowAccount,
-          section: "Trades",
-          reason: `Skipped non-USD trade (currency=${currency || "EMPTY"})`,
-          symbol: symbol || null,
-          currency: currency || null,
-          rawId: rawTradeId || null,
-        });
-        continue;
-      }
+        if (!currency) throw new FlexParseError("缺少 currency");
+        if (currency !== REQUIRED_CURRENCY) {
+          warnings.push({
+            accountId: rowAccount,
+            section: "Trades",
+            reason: `Skipped non-USD trade (currency=${currency || "EMPTY"})`,
+            symbol: symbol || null,
+            currency: currency || null,
+            rawId: rawTradeId || null,
+          });
+          continue;
+        }
 
-      const rawCategory = (attrs.assetCategory ?? "").trim().toUpperCase();
-      if (!SUPPORTED_ASSET_CATEGORIES.has(rawCategory)) {
-        warnings.push({
-          accountId: rowAccount,
-          section: "Trades",
-          reason: `Skipped unsupported assetCategory=${rawCategory || "EMPTY"}`,
-          symbol: symbol || null,
-          currency,
-          rawId: rawTradeId || null,
-        });
-        continue;
-      }
+        const rawCategory = (attrs.assetCategory ?? "").trim().toUpperCase();
+        if (!rawCategory) throw new FlexParseError("缺少 assetCategory");
+        if (!SUPPORTED_ASSET_CATEGORIES.has(rawCategory)) {
+          warnings.push({
+            accountId: rowAccount,
+            section: "Trades",
+            reason: `Skipped unsupported assetCategory=${rawCategory || "EMPTY"}`,
+            symbol: symbol || null,
+            currency,
+            rawId: rawTradeId || null,
+          });
+          continue;
+        }
 
-      const conid = (attrs.conid ?? "").trim();
-      if (!conid) {
-        throw new FlexParseError(`Trade for '${symbol}' is missing required 'conid'`);
-      }
+        const conid = (attrs.conid ?? "").trim();
+        if (!conid) {
+          throw new FlexParseError(`Trade for '${symbol}' is missing required 'conid'`);
+        }
 
-      const category = rawCategory as AssetCategory;
-      const { underlyingConid, underlyingSymbol } = resolveUnderlying(
-        category,
-        conid,
-        symbol,
-        (attrs.underlyingConid ?? "").trim(),
-        (attrs.underlyingSymbol ?? "").trim(),
-      );
-
-      const tradeDate = parseIsoDate(attrs.tradeDate, "tradeDate", true);
-      if (!tradeDate) throw new FlexParseError("Missing required tradeDate");
-
-      const settleDate = parseIsoDate(
-        attrs.settleDateTarget ?? attrs.settleDate,
-        "settleDate",
-        false,
-      );
-      const buySell = (attrs.buySell ?? "").trim().toUpperCase();
-      const openClose = (attrs.openCloseIndicator ?? "").trim().toUpperCase();
-      const quantity = parseNumericString(attrs.quantity, "quantity");
-      const tradePrice = parseNumericString(attrs.tradePrice, "tradePrice", "0");
-      const proceeds = parseNumericString(attrs.proceeds, "proceeds", "0");
-      const ibCommission = parseNumericString(attrs.ibCommission, "ibCommission", "0");
-      const fifoPnlRealized = parseNumericString(attrs.fifoPnlRealized, "fifoPnlRealized", "0");
-      const notes = (attrs.notes ?? "").trim();
-      const transactionType = (attrs.transactionType ?? "").trim();
-
-      const tradeId =
-        rawTradeId ||
-        deterministicId("trd", [
-          rowAccount,
-          tradeDate,
+        const category = rawCategory as AssetCategory;
+        const { underlyingConid, underlyingSymbol } = resolveUnderlying(
+          category,
           conid,
+          symbol,
+          (attrs.underlyingConid ?? "").trim(),
+          (attrs.underlyingSymbol ?? "").trim(),
+        );
+
+        const tradeDate = parseIsoDate(attrs.tradeDate, "tradeDate", true);
+        if (!tradeDate) throw new FlexParseError("Missing required tradeDate");
+
+        const settleDate = parseIsoDate(
+          attrs.settleDateTarget ?? attrs.settleDate,
+          "settleDate",
+          false,
+        );
+        const buySell = (attrs.buySell ?? "").trim().toUpperCase();
+        const openClose = (attrs.openCloseIndicator ?? "").trim().toUpperCase();
+        const quantity = parseNumericString(attrs.quantity, "quantity");
+        const tradePrice = parseNumericString(attrs.tradePrice, "tradePrice", "0");
+        const proceeds = parseNumericString(attrs.proceeds, "proceeds", "0");
+        const ibCommission = parseNumericString(attrs.ibCommission, "ibCommission", "0");
+        const fifoPnlRealized = parseNumericString(attrs.fifoPnlRealized, "fifoPnlRealized", openClose === "O" ? "0" : undefined);
+        const notes = (attrs.notes ?? "").trim();
+        const transactionType = (attrs.transactionType ?? "").trim();
+
+        if (!rawTradeId) throw new FlexParseError("缺少 tradeID，待核");
+        const tradeId = rawTradeId;
+        addUnique(trades, JSON.stringify(["trades", accountId, tradeId]), {
+          tradeId,
+          accountId: rowAccount,
+          tradeDate,
+          settleDate,
+          assetCategory: category,
+          conid,
+          underlyingConid,
+          symbol,
+          underlyingSymbol,
           buySell,
+          openClose,
           quantity,
           tradePrice,
+          proceeds,
           ibCommission,
           fifoPnlRealized,
           notes,
-        ]);
-
-      trades.push({
-        tradeId,
-        accountId: rowAccount,
-        tradeDate,
-        settleDate,
-        assetCategory: category,
-        conid,
-        underlyingConid,
-        symbol,
-        underlyingSymbol,
-        buySell,
-        openClose,
-        quantity,
-        tradePrice,
-        proceeds,
-        ibCommission,
-        fifoPnlRealized,
-        notes,
-        transactionType,
-        currency,
-      });
+          transactionType,
+          currency,
+        });
+      } catch (error) { isolate(error, attrs, "Trades"); }
     }
 
     for (const attrs of statement.cash) {
-      const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();
-      if (!ALLOWED_CASH_LEVELS.has(level)) continue;
+      try {
+        const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();
+        if (!ALLOWED_CASH_LEVELS.has(level)) continue;
 
-      const rowAccount = (attrs.accountId ?? "").trim() || accountId;
-      const symbol = (attrs.symbol ?? "").trim();
-      const currency = (attrs.currency ?? "").trim().toUpperCase();
-      const rawTxId = (attrs.transactionID ?? "").trim();
+        const rowAccount = (attrs.accountId ?? "").trim() || accountId;
+        const symbol = (attrs.symbol ?? "").trim();
+        const currency = (attrs.currency ?? "").trim().toUpperCase();
+        const rawTxId = (attrs.transactionID ?? "").trim();
 
-      if (currency !== REQUIRED_CURRENCY) {
-        warnings.push({
+        if (!currency) throw new FlexParseError("缺少 currency");
+        if (currency !== REQUIRED_CURRENCY) {
+          warnings.push({
+            accountId: rowAccount,
+            section: "CashTransactions",
+            reason: `Skipped non-USD cash transaction (currency=${currency || "EMPTY"})`,
+            symbol: symbol || null,
+            currency: currency || null,
+            rawId: rawTxId || null,
+          });
+          continue;
+        }
+
+        const reportDate = parseIsoDate(attrs.reportDate ?? attrs.dateTime, "reportDate", true);
+        if (!reportDate) throw new FlexParseError("Missing required reportDate");
+
+        const txType = (attrs.type ?? "").trim();
+        const conid = (attrs.conid ?? "").trim() || null;
+        const category = attrs.assetCategory?.trim().toUpperCase();
+        const underlying = attrs.underlyingConid?.trim();
+        const accountFlow = ["Deposits/Withdrawals", "Broker Interest Received", "Broker Interest Paid"].includes(txType)
+          || (txType === "Other Fees" && !conid && !underlying);
+        if (!accountFlow && category && !SUPPORTED_ASSET_CATEGORIES.has(category))
+          throw new FlexParseError("不支持的现金资产类别 assetCategory");
+        if (!accountFlow && !category && underlying && conid && underlying !== conid)
+          throw new FlexParseError("现金合约归属不明");
+        const underlyingConid = accountFlow ? null : category === "STK" ? conid : underlying || conid;
+        if (!txType) throw new FlexParseError("缺少现金 type");
+        if (["Dividends", "Payment In Lieu Of Dividends", "Withholding Tax"].includes(txType) && !underlyingConid)
+          throw new FlexParseError("缺少现金归属 conid");
+        if (!accountFlow && category === "OPT" && !underlying)
+          throw new FlexParseError("缺少期权 underlyingConid");
+        if (!accountFlow && category === "STK" && !conid) throw new FlexParseError("缺少股票 conid");
+        const amount = parseNumericString(attrs.amount, "amount");
+        const description = (attrs.description ?? "").trim();
+
+        if (!rawTxId) throw new FlexParseError("缺少 transactionID，待核");
+        const transactionId = rawTxId;
+        addUnique(cashTransactions, JSON.stringify(["cashTransactions", accountId, transactionId]), {
+          transactionId,
           accountId: rowAccount,
-          section: "CashTransactions",
-          reason: `Skipped non-USD cash transaction (currency=${currency || "EMPTY"})`,
-          symbol: symbol || null,
-          currency: currency || null,
-          rawId: rawTxId || null,
-        });
-        continue;
-      }
-
-      const reportDate = parseIsoDate(attrs.reportDate ?? attrs.dateTime, "reportDate", true);
-      if (!reportDate) throw new FlexParseError("Missing required reportDate");
-
-      const txType = (attrs.type ?? "").trim();
-      const conid = (attrs.conid ?? "").trim() || null;
-      const underlyingConid = (attrs.underlyingConid ?? "").trim() || conid;
-      const amount = parseNumericString(attrs.amount, "amount");
-      const description = (attrs.description ?? "").trim();
-
-      const transactionId =
-        rawTxId ||
-        deterministicId("cash", [
-          rowAccount,
           reportDate,
           txType,
-          conid ?? "",
+          conid,
+          underlyingConid,
           symbol,
           amount,
+          currency,
           description,
-        ]);
-
-      cashTransactions.push({
-        transactionId,
-        accountId: rowAccount,
-        reportDate,
-        txType,
-        conid,
-        underlyingConid,
-        symbol,
-        amount,
-        currency,
-        description,
-      });
+        });
+      } catch (error) { isolate(error, attrs, "CashTransactions"); }
+    }
+    const counts = [positions.length, trades.length, cashTransactions.length];
+    const inputs = [statement.positions, statement.trades, statement.cash];
+    const dates = new Set(positions.slice(start[0]).map(p => p.snapshotDate));
+    const date = dates.size ? [...dates][0]! : stmtTo;
+    for (const [index, section] of (["OpenPositions", "Trades", "CashTransactions"] as const).entries()) {
+      const accepted = counts[index]! - start[index]!;
+      const issues = warnings.slice(warningStart).filter(w => w.section === section);
+      const present = statement.sections.has(section);
+      const invalid = damaged.has(section) ||
+        (inputs[index]!.length > 0 && !accepted) ||
+        (section === "OpenPositions" && (!date || dates.size > 1));
+      const status = !present ? "missing" : invalid ? "invalid" : accepted ? "complete" : "empty";
+      const snapshotDate = section === "OpenPositions" && (status === "complete" || status === "empty") ? date : null;
+      if (status === "invalid" && !issues.length) {
+        warnings.push({ accountId, section, reason: "区段缺少有效明细或日期不明确", symbol: null, currency: null, rawId: null });
+      }
+      if (snapshotDate && sections.some(s => s.accountId === accountId && s.snapshotDate === snapshotDate))
+        throw new FlexParseError("同一分户同日存在多份持仓区段");
+      sections.push({ accountId, from: stmtFrom, to: stmtTo, section, status, accepted,
+        isolated: issues.length, snapshotDate });
+      if (section === "OpenPositions" && !snapshotDate) positions.length = start[0]!;
     }
   }
 
@@ -447,6 +503,7 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
   }
 
   return {
+    sections,
     sha256,
     queryName,
     generatedAt,

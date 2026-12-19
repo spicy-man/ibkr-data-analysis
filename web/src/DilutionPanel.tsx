@@ -128,7 +128,7 @@ export function DilutionPanel({ row, close }: { row: MergedPositionRow; close: (
         <div>合并股数<b>{row.openQty}</b></div>
         <div>账面单价<b>{money(parseDecimal(row.bookUnitCost!))}</b></div>
         <div>真实摊薄单价<b>{money(unit)}</b></div>
-        <div>摊薄总成本<b>{money(parseDecimal(row.dilutedTotalCost))}</b></div>
+        <div>摊薄总成本<b>{money(parseDecimal(row.dilutedTotalCost!))}</b></div>
       </div>
       <div className="sim-toggle">
         <button aria-pressed={!batch} onClick={() => batch && setBatch(false)}>单次买入</button>
@@ -154,7 +154,7 @@ export function DilutionPanel({ row, close }: { row: MergedPositionRow; close: (
       {p === null || f === null || v === null
         ? <p className="sim-alert">请填完整，使用非负数字，最多 8 位小数。</p>
         : <Projection setPrice={setPrice} scenario={{
-          quantity: parseDecimal(row.openQty), cost: parseDecimal(row.dilutedTotalCost),
+          quantity: parseDecimal(row.openQty), cost: parseDecimal(row.dilutedTotalCost!),
           mode, value: v, fee: f, price: p, fractional,
         }} />}
       </div>
@@ -216,7 +216,7 @@ function BatchPanel({ row, initial, target }: { row: MergedPositionRow; initial:
   }));
   const total = orders.reduce((sum, o) => sum + o.weight, 0n);
   const result = planBatches({
-    quantity: parseDecimal(row.openQty), cost: parseDecimal(row.dilutedTotalCost),
+    quantity: parseDecimal(row.openQty), cost: parseDecimal(row.dilutedTotalCost!),
     mode, orders, value: readInput(value) ?? 0n, fee: readInput(fee) ?? -1n, fractional,
   });
   const { rows, last } = result;

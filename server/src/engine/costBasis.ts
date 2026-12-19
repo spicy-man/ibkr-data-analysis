@@ -1,4 +1,5 @@
 import type {
+  ImportIntegrity,
   CashTransactionRecord,
   MergedPositionRow,
   PortfolioSummary,
@@ -36,12 +37,14 @@ export function computePortfolioCostBasis(
   trades: readonly TradeRecord[],
   cashTransactions: readonly CashTransactionRecord[],
   cutoffDate: string | null = null,
+  integrity?: ImportIntegrity,
 ): PortfolioSummary {
   const stockPositions = new Map<string, PositionSnapshot[]>();
   const optionPositions = new Map<string, PositionSnapshot[]>();
   const symbolByUid = new Map<string, string>();
   const accountsByUid = new Map<string, Set<string>>();
-  let asOfDate: string | null = null;
+  const blocked = !!integrity?.issues.length;
+  let asOfDate: string | null = Object.values(integrity?.snapshotDates ?? {}).sort().at(-1) ?? null;
 
   const ensureAccounts = (uid: string, accountId: string): void => {
     let set = accountsByUid.get(uid);
@@ -206,8 +209,8 @@ export function computePortfolioCostBasis(
       stockOtherFees: formatDecimal(feeTotal),
       totalCommissions: formatDecimal(commTotal),
       netDilutionOffset: formatDecimal(netDilutionOffset),
-      dilutedTotalCost: formatDecimal(dilutedTotalCost),
-      dilutedUnitCost: absQty > ZERO ? formatDecimal(divDecimal(dilutedTotalCost, absQty)) : null,
+      dilutedTotalCost: blocked ? null : formatDecimal(dilutedTotalCost),
+      dilutedUnitCost: !blocked && absQty > ZERO ? formatDecimal(divDecimal(dilutedTotalCost, absQty)) : null,
       openOptions: optList,
       tradeCount: tradeCounts.get(uid) ?? 0,
       cashEventCount: cashCounts.get(uid) ?? 0,
@@ -255,6 +258,7 @@ export function computePortfolioCostBasis(
 
   return {
     cutoffDate,
+    integrity,
     asOfDate,
     openPositions: openItems.map((i) => i.row),
     closedOrOptionOnly: closedItems.map((i) => i.row),
@@ -270,7 +274,7 @@ export function computePortfolioCostBasis(
     totalDividends: formatDecimal(allItems.reduce((acc, i) => acc + i.dividends, ZERO)),
     totalWithholdingTax: formatDecimal(allItems.reduce((acc, i) => acc + i.withholding, ZERO)),
     totalStockOtherFees: formatDecimal(allItems.reduce((acc, i) => acc + i.stockFees, ZERO)),
-    totalDilutedCost: formatDecimal(openItems.reduce((acc, i) => acc + i.dilutedTotal, ZERO)),
+    totalDilutedCost: blocked ? null : formatDecimal(openItems.reduce((acc, i) => acc + i.dilutedTotal, ZERO)),
     accountLevelFees: formatDecimal(accountLevelFees),
     accountLevelInterest: formatDecimal(accountLevelInterest),
     accountLevelDeposits: formatDecimal(accountLevelDeposits),

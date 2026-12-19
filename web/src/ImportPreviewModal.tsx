@@ -59,11 +59,11 @@ function PosList({ title, items }: { title: string; items: readonly ImportPositi
 }
 
 function PreviewBody({ item, remaining }: { item: PendingImportPreview; remaining: number }) {
-  const [overwrite, setOverwrite] = useState(false);
+  const [overwrite, setOverwrite] = useState<boolean>();
   const p = item.preview;
   const dayMap = new Map(p.calendar.map((d) => [d.date, d]));
-  const hasChanges = p.trades.changed + p.cashTransactions.changed > 0;
-  const nothingNew = p.trades.new + p.cashTransactions.new === 0 && !hasChanges;
+  const hasChanges = !p.alreadyImported && p.trades.changed + p.cashTransactions.changed + p.sameDayChanges.length > 0;
+  const nothingNew = p.trades.new + p.cashTransactions.new === 0 && !hasChanges && !p.positions.snapshotDate;
 
   return (
     <div className="modal-backdrop">
@@ -119,20 +119,25 @@ function PreviewBody({ item, remaining }: { item: PendingImportPreview; remainin
                 </li>
               ))}
             </ul>
-            <label>
-              <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />{" "}
-              用新数据覆盖这些已有记录（会改动历史盈亏，默认不覆盖）
-            </label>
+            {p.sameDayChanges.map(day => <p key={day}>{day} · 覆盖将整组替换当日持仓，包括移除未列出的合约。</p>)}
+            <label><input type="radio" name="decision" checked={overwrite === false} onChange={() => setOverwrite(false)} />保留冲突的原记录</label>
+            <label><input type="radio" name="decision" checked={overwrite === true} onChange={() => setOverwrite(true)} />覆盖全部冲突记录</label>
           </div>
         )}
 
-        {p.warnings.length > 0 && <div className="muted">解析告警 {p.warnings.length} 条（已隔离，未混算）</div>}
+        {p.sections.map((s, index) => <div className="muted" key={index}>
+          {s.accountId} · {s.section} · {({ missing: "未提供", empty: "明确为空", invalid: "待核", complete: "有效" })[s.status]}
+          {s.snapshotDate && " · " + s.snapshotDate} · 解析 {s.accepted} · 隔离 {s.isolated}
+        </div>)}
+        {p.warnings.filter(w => w.section !== "FlexStatement").map((w, i) =>
+          <div className="muted" key={i}>{w.accountId} · {w.symbol} · {w.section} · {w.reason}</div>)}
 
         <div className="modal-actions">
           <button className="btn" onClick={() => void dashboardStore.skipPreview()}>取消 / 跳过</button>
           <button
             className="btn btn-primary"
-            onClick={() => void dashboardStore.confirmPreview(overwrite)}
+            disabled={hasChanges && overwrite === undefined}
+            onClick={() => void dashboardStore.confirmPreview(overwrite === true)}
           >
             确认导入
           </button>
