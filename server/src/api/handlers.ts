@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import type { AppConfig } from "../config.ts";
 import { isValidIsoDate } from "../config.ts";
-import type { SQLiteRepository } from "../db/repository.ts";
+import type { AnalysisRepository } from "../db/analysisRepository.ts";
 import { buildDailyCalendar, buildSymbolLedger } from "../engine/calendarLedger.ts";
 import { computePortfolioCostBasis } from "../engine/costBasis.ts";
 import { FlexParseError } from "../parser/flexXml.ts";
@@ -14,7 +14,7 @@ export interface ApiResult {
 }
 
 export interface ApiContext {
-  readonly repo: SQLiteRepository;
+  readonly repo: AnalysisRepository;
   config: AppConfig;
   readonly envPath?: string;
   pendingImports?: Map<string, PendingImport>;
@@ -22,6 +22,7 @@ export interface ApiContext {
 }
 
 export interface PendingImport {
+  readonly owner: AnalysisRepository;
   readonly buffer: Buffer;
   readonly sourceType: "manual_file" | "flex_api";
   readonly createdAt: number;
@@ -30,8 +31,8 @@ export interface PendingImport {
 const COOLDOWN_SETTING_KEY = "flex_cooldown_until";
 const COOLDOWN_MS = 30 * 60 * 1000;
 
-function activeCooldownUntil(ctx: ApiContext): string | null {
-  const raw = ctx.repo.getSetting(COOLDOWN_SETTING_KEY);
+async function activeCooldownUntil(ctx: ApiContext): Promise<string | null> {
+  const raw = await ctx.repo.getSetting(COOLDOWN_SETTING_KEY);
   if (!raw) return null;
   return Date.parse(raw) > Date.now() ? raw : null;
 }
@@ -48,10 +49,10 @@ function cooldownResult(until: string): ApiResult {
   };
 }
 
-function flexErrorResult(ctx: ApiContext, err: FlexApiError): ApiResult {
+async function flexErrorResult(ctx: ApiContext, err: FlexApiError): Promise<ApiResult> {
   if (err.code === "1025") {
     const until = new Date(Date.now() + COOLDOWN_MS).toISOString();
-    ctx.repo.setSetting(COOLDOWN_SETTING_KEY, until);
+    await ctx.repo.setSetting(COOLDOWN_SETTING_KEY, until);
     return cooldownResult(until);
   }
   return { status: 502, body: { error: err.message, code: err.code } };
@@ -64,7 +65,7 @@ function stagePending(ctx: ApiContext, buffer: Buffer, sourceType: PendingImport
   const map = (ctx.pendingImports ??= new Map());
   const now = Date.now();
   for (const [id, p] of map) {
-    if (now - p.createdAt > PENDING_TTL_MS) map.delete(id);
+    if (now - p.createdAt >= PENDING_TTL_MS) map.delete(id);
   }
   while (map.size >= PENDING_MAX) {
     const oldest = map.keys().next().value;
@@ -72,16 +73,16 @@ function stagePending(ctx: ApiContext, buffer: Buffer, sourceType: PendingImport
     map.delete(oldest);
   }
   const id = crypto.randomUUID();
-  map.set(id, { buffer, sourceType, createdAt: now });
+  map.set(id, { owner: ctx.repo, buffer, sourceType, createdAt: now });
   return id;
 }
 
 const CUTOFF_SETTING_KEY = "cutoff_date";
 
-function resolveCutoffDate(
+async function resolveCutoffDate(
   ctx: ApiContext,
   override: string | undefined,
-): { cutoffDate: string | null; error?: ApiResult } {
+): Promise<{ cutoffDate: string | null; error?: ApiResult }> {
   if (override !== undefined && override !== "") {
     if (!isValidIsoDate(override)) {
       return {
@@ -91,11 +92,11 @@ function resolveCutoffDate(
     }
     return { cutoffDate: override };
   }
-  const stored = ctx.repo.getSetting(CUTOFF_SETTING_KEY);
+  const stored = await ctx.repo.getSetting(CUTOFF_SETTING_KEY);
   return { cutoffDate: stored ?? ctx.config.defaultCutoffDate };
 }
 
-export function handleHealth(ctx: ApiContext): ApiResult {
+export async function handleHealth(ctx: ApiContext): Promise<ApiResult> {
   return {
     status: 200,
     body: {
@@ -104,74 +105,70 @@ export function handleHealth(ctx: ApiContext): ApiResult {
       hasFlexCredentials:
         Boolean(ctx.config.flexToken && ctx.config.flexToken !== "your_flex_token_here") &&
         Boolean(ctx.config.flexQueryId && ctx.config.flexQueryId !== "your_flex_query_id_here"),
-      importCount: ctx.repo.listImports().length,
-      flexCooldownUntil: activeCooldownUntil(ctx),
+      importCount: (await ctx.repo.listImports()).length,
+      flexCooldownUntil: await activeCooldownUntil(ctx),
     },
   };
 }
 
-export function handleGetSettings(ctx: ApiContext): ApiResult {
+export async function handleGetSettings(ctx: ApiContext): Promise<ApiResult> {
   return {
     status: 200,
     body: {
-      cutoffDate: ctx.repo.getSetting(CUTOFF_SETTING_KEY) ?? ctx.config.defaultCutoffDate,
+      cutoffDate: await ctx.repo.getSetting(CUTOFF_SETTING_KEY) ?? ctx.config.defaultCutoffDate,
     },
   };
 }
 
-export function handleSetCutoffDate(ctx: ApiContext, payload: unknown): ApiResult {
+export async function handleSetCutoffDate(ctx: ApiContext, payload: unknown): Promise<ApiResult> {
   if (!payload || typeof payload !== "object") {
     return { status: 400, body: { error: "Expected JSON object body" } };
   }
   const raw = (payload as { cutoffDate?: unknown }).cutoffDate;
   if (raw === null || raw === "") {
-    ctx.repo.setSetting(CUTOFF_SETTING_KEY, "");
+    await ctx.repo.setSetting(CUTOFF_SETTING_KEY, "");
     return { status: 200, body: { cutoffDate: null } };
   }
   if (typeof raw !== "string" || !isValidIsoDate(raw)) {
     return { status: 400, body: { error: "cutoffDate must be null or YYYY-MM-DD" } };
   }
-  ctx.repo.setSetting(CUTOFF_SETTING_KEY, raw);
+  await ctx.repo.setSetting(CUTOFF_SETTING_KEY, raw);
   return { status: 200, body: { cutoffDate: raw } };
 }
 
-export function handleGetPortfolio(ctx: ApiContext, cutoffOverride?: string): ApiResult {
-  const { cutoffDate, error } = resolveCutoffDate(ctx, cutoffOverride);
+export async function handleGetPortfolio(ctx: ApiContext, cutoffOverride?: string): Promise<ApiResult> {
+  const { cutoffDate, error } = await resolveCutoffDate(ctx, cutoffOverride);
   if (error) return error;
 
   const effectiveCutoff = cutoffDate || null;
-  const positions = ctx.repo.getLatestPositions();
-  const trades = ctx.repo.listTrades(effectiveCutoff ?? undefined);
-  const cash = ctx.repo.listCashTransactions(effectiveCutoff ?? undefined);
+  const { positions, trades, cash } = await ctx.repo.readActivity(effectiveCutoff ?? undefined);
   const summary = computePortfolioCostBasis(positions, trades, cash, effectiveCutoff);
   return { status: 200, body: summary };
 }
 
-export function handleGetCalendar(ctx: ApiContext, cutoffOverride?: string): ApiResult {
-  const { cutoffDate, error } = resolveCutoffDate(ctx, cutoffOverride);
+export async function handleGetCalendar(ctx: ApiContext, cutoffOverride?: string): Promise<ApiResult> {
+  const { cutoffDate, error } = await resolveCutoffDate(ctx, cutoffOverride);
   if (error) return error;
 
   const effectiveCutoff = cutoffDate || null;
-  const trades = ctx.repo.listTrades(effectiveCutoff ?? undefined);
-  const cash = ctx.repo.listCashTransactions(effectiveCutoff ?? undefined);
+  const { trades, cash } = await ctx.repo.readActivity(effectiveCutoff ?? undefined, false);
   const entries = buildDailyCalendar(trades, cash, effectiveCutoff);
   return { status: 200, body: { cutoffDate: effectiveCutoff, entries } };
 }
 
-export function handleGetSymbolLedger(
+export async function handleGetSymbolLedger(
   ctx: ApiContext,
   underlyingConid: string,
   cutoffOverride?: string,
-): ApiResult {
+): Promise<ApiResult> {
   if (!underlyingConid.trim()) {
     return { status: 400, body: { error: "Missing underlyingConid" } };
   }
-  const { cutoffDate, error } = resolveCutoffDate(ctx, cutoffOverride);
+  const { cutoffDate, error } = await resolveCutoffDate(ctx, cutoffOverride);
   if (error) return error;
 
   const effectiveCutoff = cutoffDate || null;
-  const trades = ctx.repo.listTrades(effectiveCutoff ?? undefined);
-  const cash = ctx.repo.listCashTransactions(effectiveCutoff ?? undefined);
+  const { trades, cash } = await ctx.repo.readActivity(effectiveCutoff ?? undefined, false);
   const events = buildSymbolLedger(underlyingConid.trim(), trades, cash, effectiveCutoff);
   return {
     status: 200,
@@ -179,11 +176,11 @@ export function handleGetSymbolLedger(
   };
 }
 
-export function handleListImports(ctx: ApiContext): ApiResult {
-  return { status: 200, body: { imports: ctx.repo.listImports() } };
+export async function handleListImports(ctx: ApiContext): Promise<ApiResult> {
+  return { status: 200, body: { imports: await ctx.repo.listImports() } };
 }
 
-export function handleImportXml(ctx: ApiContext, xmlInput: unknown): ApiResult {
+export async function handleImportXml(ctx: ApiContext, xmlInput: unknown): Promise<ApiResult> {
   let xmlString: string | null = null;
   if (typeof xmlInput === "string") {
     xmlString = xmlInput;
@@ -197,7 +194,7 @@ export function handleImportXml(ctx: ApiContext, xmlInput: unknown): ApiResult {
   }
 
   try {
-    const summary = ctx.repo.importFlexXml(xmlString, "manual_file");
+    const summary = await ctx.repo.importFlexXml(xmlString, "manual_file");
     return { status: 200, body: summary };
   } catch (err) {
     if (err instanceof FlexParseError) {
@@ -208,7 +205,7 @@ export function handleImportXml(ctx: ApiContext, xmlInput: unknown): ApiResult {
 }
 
 export async function handleSyncFlex(ctx: ApiContext): Promise<ApiResult> {
-  const cooling = activeCooldownUntil(ctx);
+  const cooling = await activeCooldownUntil(ctx);
   if (cooling) return cooldownResult(cooling);
   try {
     const xmlBuffer = ctx.flexFetch
@@ -217,7 +214,7 @@ export async function handleSyncFlex(ctx: ApiContext): Promise<ApiResult> {
           token: ctx.config.flexToken,
           queryId: ctx.config.flexQueryId,
         });
-    const summary = ctx.repo.importFlexXml(xmlBuffer, "flex_api");
+    const summary = await ctx.repo.importFlexXml(xmlBuffer, "flex_api");
     return { status: 200, body: summary };
   } catch (err) {
     if (err instanceof FlexApiError) return flexErrorResult(ctx, err);
@@ -261,12 +258,12 @@ function extractXml(xmlInput: unknown): string | null {
   return null;
 }
 
-export function handlePreviewXml(ctx: ApiContext, xmlInput: unknown): ApiResult {
+export async function handlePreviewXml(ctx: ApiContext, xmlInput: unknown): Promise<ApiResult> {
   const xml = extractXml(xmlInput);
   if (!xml) return { status: 400, body: { error: "Missing XML payload" } };
   try {
     const buffer = Buffer.from(xml, "utf8");
-    const preview = ctx.repo.previewFlexXml(buffer);
+    const preview = await ctx.repo.previewFlexXml(buffer);
     const pendingId = stagePending(ctx, buffer, "manual_file");
     return { status: 200, body: { pendingId, preview } };
   } catch (err) {
@@ -276,13 +273,13 @@ export function handlePreviewXml(ctx: ApiContext, xmlInput: unknown): ApiResult 
 }
 
 export async function handlePreviewFlexSync(ctx: ApiContext): Promise<ApiResult> {
-  const cooling = activeCooldownUntil(ctx);
+  const cooling = await activeCooldownUntil(ctx);
   if (cooling) return cooldownResult(cooling);
   try {
     const buffer = ctx.flexFetch
       ? await ctx.flexFetch()
       : await fetchFlexStatement({ token: ctx.config.flexToken, queryId: ctx.config.flexQueryId });
-    const preview = ctx.repo.previewFlexXml(buffer);
+    const preview = await ctx.repo.previewFlexXml(buffer);
     const pendingId = stagePending(ctx, buffer, "flex_api");
     return { status: 200, body: { pendingId, preview } };
   } catch (err) {
@@ -292,26 +289,31 @@ export async function handlePreviewFlexSync(ctx: ApiContext): Promise<ApiResult>
   }
 }
 
-export function handleConfirmImport(ctx: ApiContext, body: unknown): ApiResult {
+export async function handleConfirmImport(ctx: ApiContext, body: unknown): Promise<ApiResult> {
   const b = (body ?? {}) as { pendingId?: unknown; overwrite?: unknown };
   const pendingId = typeof b.pendingId === "string" ? b.pendingId : "";
   const pending = ctx.pendingImports?.get(pendingId);
-  if (!pending) {
+  if (!pending || pending.owner !== ctx.repo || Date.now() - pending.createdAt >= PENDING_TTL_MS) {
+    if (pending?.owner === ctx.repo) ctx.pendingImports?.delete(pendingId);
     return { status: 404, body: { error: "预览已过期或不存在，请重新获取" } };
   }
+  ctx.pendingImports?.delete(pendingId);
   try {
-    const summary = ctx.repo.importFlexXml(pending.buffer, pending.sourceType, {
+    const summary = await ctx.repo.importFlexXml(pending.buffer, pending.sourceType, {
       overwrite: b.overwrite === true,
     });
-    ctx.pendingImports?.delete(pendingId);
     return { status: 200, body: summary };
   } catch (err) {
+    if (ctx.pendingImports && ctx.pendingImports.size < PENDING_MAX &&
+        Date.now() - pending.createdAt < PENDING_TTL_MS) {
+      ctx.pendingImports.set(pendingId, pending);
+    }
     if (err instanceof FlexParseError) return { status: 400, body: { error: err.message } };
     throw err;
   }
 }
 
 export function handleCancelImport(ctx: ApiContext, pendingId: string): ApiResult {
-  ctx.pendingImports?.delete(pendingId);
+  if (ctx.pendingImports?.get(pendingId)?.owner === ctx.repo) ctx.pendingImports.delete(pendingId);
   return { status: 200, body: { ok: true } };
 }

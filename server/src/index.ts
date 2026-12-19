@@ -2,14 +2,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createExpressApp } from "./api/expressApp.ts";
 import { loadConfig, loadDotEnv } from "./config.ts";
-import { SQLiteRepository } from "./db/repository.ts";
+import { openLocalRepository } from "./db/local.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
 
 loadDotEnv(path.join(repoRoot, ".env"));
 const config = loadConfig();
-const repo = new SQLiteRepository(config.dbPath, config.archiveDir);
+const repo = openLocalRepository(config, { kind: "standalone" });
 const webDistDir = path.join(repoRoot, "web", "dist");
 const app = createExpressApp({ repo, config, envPath: path.join(repoRoot, ".env") }, webDistDir);
 

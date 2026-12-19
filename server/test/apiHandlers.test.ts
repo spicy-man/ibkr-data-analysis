@@ -39,18 +39,18 @@ function withContext(
 
 test("API handlers cover full import, cutoff switching, portfolio, calendar, and drill-down", async () => {
   const xmlText = fs.readFileSync(FIXTURE_XML, "utf8");
-  await withContext((ctx) => {
-    assert.equal(handleHealth(ctx).status, 200);
-    assert.deepEqual(handleGetSettings(ctx).body, { cutoffDate: "2025-01-01" });
+  await withContext(async (ctx) => {
+    assert.equal((await handleHealth(ctx)).status, 200);
+    assert.deepEqual((await handleGetSettings(ctx)).body, { cutoffDate: "2025-01-01" });
 
-    const badImport = handleImportXml(ctx, { xml: "<broken" });
+    const badImport = await handleImportXml(ctx, { xml: "<broken" });
     assert.equal(badImport.status, 400);
 
-    const imp = handleImportXml(ctx, xmlText);
+    const imp = await handleImportXml(ctx, xmlText);
     assert.equal(imp.status, 200);
-    assert.equal((handleListImports(ctx).body as { imports: unknown[] }).imports.length, 1);
+    assert.equal(((await handleListImports(ctx)).body as { imports: unknown[] }).imports.length, 1);
 
-    const fullPortfolio = handleGetPortfolio(ctx);
+    const fullPortfolio = await handleGetPortfolio(ctx);
     assert.equal(fullPortfolio.status, 200);
     const body = fullPortfolio.body as {
       openPositions: Array<{ dilutedTotalCost: string }>;
@@ -60,20 +60,20 @@ test("API handlers cover full import, cutoff switching, portfolio, calendar, and
     assert.equal(body.closedOrOptionOnly.length, 1);
 
     // Update cutoffDate to March 1 and verify instant recalculation
-    assert.equal(handleSetCutoffDate(ctx, { cutoffDate: "bad-date" }).status, 400);
-    assert.equal(handleSetCutoffDate(ctx, { cutoffDate: "2025-03-01" }).status, 200);
+    assert.equal((await handleSetCutoffDate(ctx, { cutoffDate: "bad-date" })).status, 400);
+    assert.equal((await handleSetCutoffDate(ctx, { cutoffDate: "2025-03-01" })).status, 200);
 
-    const marchPortfolio = handleGetPortfolio(ctx).body as {
+    const marchPortfolio = (await handleGetPortfolio(ctx)).body as {
       openPositions: Array<{ dilutedTotalCost: string }>;
       closedOrOptionOnly: unknown[];
     };
     assert.equal(marchPortfolio.openPositions[0]?.dilutedTotalCost, "17541");
     assert.equal(marchPortfolio.closedOrOptionOnly.length, 0);
 
-    const calendar = handleGetCalendar(ctx).body as { entries: Array<{ eventDate: string }> };
+    const calendar = (await handleGetCalendar(ctx)).body as { entries: Array<{ eventDate: string }> };
     assert.deepEqual(calendar.entries.map((e) => e.eventDate), ["2025-03-21", "2025-03-10"]);
 
-    const ledger = handleGetSymbolLedger(ctx, "4815747").body as {
+    const ledger = (await handleGetSymbolLedger(ctx, "4815747")).body as {
       events: Array<{ eventId: string }>;
     };
     assert.deepEqual(ledger.events.map((e) => e.eventId), ["100003", "200002", "200001"]);

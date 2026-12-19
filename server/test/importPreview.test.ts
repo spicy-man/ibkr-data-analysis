@@ -16,19 +16,19 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = fs.readFileSync(path.join(__dirname, "fixtures", "sample_u1_u2.xml"), "utf8");
 const CORRECTED = FIXTURE.replace('proceeds="6500.00" ibCommission="-1.00" fifoPnlRealized="499.00"', 'proceeds="6500.00" ibCommission="-1.00" fifoPnlRealized="480.00"');
 
-function withRepo(fn: (repo: SQLiteRepository) => void): void {
+async function withRepo(fn: (repo: SQLiteRepository) => void | Promise<void>): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ibkr-prev-"));
   const repo = new SQLiteRepository(path.join(dir, "ibkr.db"), path.join(dir, "raw"));
   try {
-    fn(repo);
+    await fn(repo);
   } finally {
     repo.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
-test("预览不落库，且给出新增数量与日历分布", () => {
-  withRepo((repo) => {
+test("预览不落库，且给出新增数量与日历分布", async () => {
+  await withRepo(async (repo) => {
     const p = repo.previewFlexXml(FIXTURE);
     assert.equal(p.trades.new, 4);
     assert.equal(p.cashTransactions.new, 4);
@@ -40,8 +40,8 @@ test("预览不落库，且给出新增数量与日历分布", () => {
   });
 });
 
-test("导入后再预览同一份：全部为已存在，无变化", () => {
-  withRepo((repo) => {
+test("导入后再预览同一份：全部为已存在，无变化", async () => {
+  await withRepo(async (repo) => {
     repo.importFlexXml(FIXTURE, "manual_file");
     const p = repo.previewFlexXml(FIXTURE);
     assert.equal(p.alreadyImported, true);
@@ -52,8 +52,8 @@ test("导入后再预览同一份：全部为已存在，无变化", () => {
   });
 });
 
-test("内容被更正的已有记录：预览标记为变化，默认不覆盖，勾选才覆盖", () => {
-  withRepo((repo) => {
+test("内容被更正的已有记录：预览标记为变化，默认不覆盖，勾选才覆盖", async () => {
+  await withRepo(async (repo) => {
     repo.importFlexXml(FIXTURE, "manual_file");
     const p = repo.previewFlexXml(CORRECTED);
     assert.equal(p.trades.changed, 1);
@@ -63,7 +63,7 @@ test("内容被更正的已有记录：预览标记为变化，默认不覆盖�
     assert.equal(keep.tradesUpdated, 0);
     assert.equal(repo.listTrades().find((t) => t.tradeId === "100001")?.fifoPnlRealized, "499");
   });
-  withRepo((repo) => {
+  await withRepo(async (repo) => {
     repo.importFlexXml(FIXTURE, "manual_file");
     const res = repo.importFlexXml(CORRECTED, "flex_api", { overwrite: true });
     assert.equal(res.tradesUpdated, 1);
@@ -74,16 +74,16 @@ test("内容被更正的已有记录：预览标记为变化，默认不覆盖�
   });
 });
 
-test("API：预览暂存 → 确认导入；过期 id 返回 404", () => {
-  withRepo((repo) => {
+test("API：预览暂存 → 确认导入；过期 id 返回 404", async () => {
+  await withRepo(async (repo) => {
     const ctx = { repo, config: {} as ApiContext["config"] } as ApiContext;
-    const res = handlePreviewXml(ctx, FIXTURE);
+    const res = await handlePreviewXml(ctx, FIXTURE);
     assert.equal(res.status, 200);
     const body = res.body as { pendingId: string; preview: ImportPreview };
     assert.equal(repo.listImports().length, 0);
-    const done = handleConfirmImport(ctx, { pendingId: body.pendingId });
+    const done = await handleConfirmImport(ctx, { pendingId: body.pendingId });
     assert.equal(done.status, 200);
     assert.equal(repo.listImports().length, 1);
-    assert.equal(handleConfirmImport(ctx, { pendingId: body.pendingId }).status, 404);
+    assert.equal((await handleConfirmImport(ctx, { pendingId: body.pendingId })).status, 404);
   });
 });
