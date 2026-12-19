@@ -13,6 +13,7 @@ export type ActiveTab = "open" | "closed" | "calendar" | "imports";
 export interface DashboardState {
   readonly loading: boolean;
   readonly syncing: boolean;
+  readonly deleting: boolean;
   readonly importing: boolean;
   readonly previewQueue: readonly PendingImportPreview[];
   readonly confirming: boolean;
@@ -34,6 +35,7 @@ export interface DashboardState {
 const initialState: DashboardState = {
   loading: true,
   syncing: false,
+  deleting: false,
   importing: false,
   previewQueue: [],
   confirming: false,
@@ -198,6 +200,25 @@ export const dashboardStore = {
         ledgerLoading: false,
         error: err instanceof Error ? err.message : "加载标的下钻流水失败",
       });
+    }
+  },
+
+  async deleteImport(record: ImportRecord): Promise<void> {
+    if (state.deleting || state.loading || state.importing || state.syncing || state.previewQueue.length) return;
+    patch({ deleting: true, notice: null, error: null });
+    try {
+      await fetchJson(`/api/imports/${record.importId}`, {
+        method: "DELETE", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sha256: record.sha256 }),
+      });
+      this.closeLedger();
+      patch({ imports: [], calendar: [], portfolio: null, loading: true,
+        notice: `已删除导入 #${record.importId}，本地原始 XML 仍保留` });
+      await this.refreshData();
+    } catch (err) {
+      patch({ error: err instanceof Error ? err.message : "删除失败" });
+    } finally {
+      patch({ deleting: false });
     }
   },
 

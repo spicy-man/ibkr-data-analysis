@@ -102,3 +102,28 @@ test("async repository supports preview, single confirmation and portfolio witho
   const body = (await handleGetPortfolio(ctx)).body as { openPositions: { dilutedTotalCost: string }[] };
   assert.equal(body.openPositions[0]?.dilutedTotalCost, "17541");
 });
+
+test("删除需要匹配导入 ID 和摘要，成功后旧预览失效，失败不回显内部信息", async t => {
+  const { handleDeleteImport } = await import("../src/api/handlers.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ibkr-delete-"));
+  const config = loadConfig({ IBKR_DATA_DIR: dir });
+  const repo = openLocalRepository(config, { kind: "standalone" });
+  t.after(() => {
+    repo.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const ctx = { config, repo };
+  const { importId, sha256 } = await repo.importFlexXml(xml, "manual_file");
+  const { pendingId } = (await handlePreviewXml(ctx, xml)).body as { pendingId: string };
+  assert.equal((await handleDeleteImport(ctx, "1.5", { sha256 })).status, 400);
+  assert.equal((await handleDeleteImport(ctx, String(importId), {})).status, 400);
+  assert.equal((await handleDeleteImport(ctx, String(importId), { sha256: "0".repeat(64) })).status, 404);
+  assert.equal((await repo.listImports()).length, 1);
+  assert.equal((await handleDeleteImport(ctx, String(importId), { sha256 })).status, 200);
+  assert.equal((await handleConfirmImport(ctx, { pendingId })).status, 404);
+  assert.equal((await repo.listImports()).length, 0);
+  repo.deleteImport = () => { throw new Error("private detail"); };
+  const failed = await handleDeleteImport(ctx, String(importId), { sha256 });
+  assert.equal(failed.status, 409);
+  assert.doesNotMatch(JSON.stringify(failed.body), /private detail/);
+});

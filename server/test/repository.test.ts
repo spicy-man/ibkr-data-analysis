@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { SQLiteRepository } from "../src/db/repository.ts";
 import { formatDecimal, parseDecimal, ZERO } from "../src/money.ts";
@@ -82,5 +83,92 @@ test("settings round-trip persists cutoff_date", () => {
     assert.equal(repo.getSetting("cutoff_date"), "2025-01-01");
     repo.setSetting("cutoff_date", "2025-06-01");
     assert.equal(repo.getSetting("cutoff_date"), "2025-06-01");
+  });
+});
+
+test("删除较早导入后保留后续报表覆盖的流水，保留归档和设置，可重新导入", () => {
+  withRepo(repo => {
+    const xml = fs.readFileSync(FIXTURE_XML);
+    const first = repo.importFlexXml(xml);
+    const archived = repo.listImports()[0]!.filePath!;
+    const second = repo.importFlexXml(fs.readFileSync(OVERLAP_XML));
+    repo.setSetting("cutoff_date", "2025-01-01");
+    assert.equal(repo.deleteImport(first.importId, second.sha256), false);
+    assert.equal(repo.deleteImport(first.importId, first.sha256), true);
+    assert.deepEqual(repo.listTrades().map(t => t.tradeId), ["100003", "100009"]);
+    assert.equal(repo.listCashTransactions().length, 1);
+    assert.equal(repo.getLatestPositions().length, 1);
+    assert.equal(repo.listImports()[0]?.importId, second.importId);
+    assert.equal(repo.getSetting("cutoff_date"), "2025-01-01");
+    assert.ok(fs.existsSync(archived));
+    assert.equal(repo.deleteImport(first.importId, first.sha256), false);
+    assert.equal(repo.deleteImport(second.importId, second.sha256), true);
+    assert.deepEqual(repo.readActivity(), { trades: [], cash: [], positions: [] });
+    assert.equal(repo.importFlexXml(xml).alreadyImported, false);
+  });
+});
+
+test("撤销同日覆盖恢复原成交、现金及持仓，损坏归档时原子回滚", () => {
+  withRepo(repo => {
+    const xml = fs.readFileSync(OVERLAP_XML, "utf8");
+    repo.importFlexXml(xml);
+    const archived = repo.listImports()[0]!.filePath!;
+    const original = repo.readActivity();
+    const second = repo.importFlexXml(xml.replace('markPrice="135.00"', 'markPrice="140.00"')
+      .replace('amount="10.00"', 'amount="20.00"')
+      .replace('fifoPnlRealized="150.00"', 'fifoPnlRealized="180.00"'), "manual_file", { overwrite: true });
+    assert.equal(second.cashTxUpdated + second.tradesUpdated, 2);
+    const changed = repo.readActivity();
+    fs.writeFileSync(archived, xml + " ");
+    assert.throws(() => repo.deleteImport(second.importId, second.sha256));
+    assert.deepEqual(repo.readActivity(), changed);
+    assert.equal(repo.listImports().length, 2);
+    fs.writeFileSync(archived, xml);
+    assert.ok(repo.deleteImport(second.importId, second.sha256));
+    assert.deepEqual(repo.readActivity(), original);
+  });
+});
+
+test("待删归档缺失时不能删除最后一份报表", () => {
+  withRepo(repo => {
+    const item = repo.importFlexXml(fs.readFileSync(FIXTURE_XML));
+    const snapshot = repo.readActivity();
+    fs.unlinkSync(repo.listImports()[0]!.filePath!);
+    assert.throws(() => repo.deleteImport(item.importId, item.sha256));
+    assert.deepEqual(repo.readActivity(), snapshot);
+    assert.equal(repo.listImports().length, 1);
+  });
+});
+
+test("删除被覆盖的旧记录时恢复保留报表中调整过的标的归属", () => {
+  withRepo(repo => {
+    const xml = fs.readFileSync(OVERLAP_XML, "utf8");
+    const first = repo.importFlexXml(xml);
+    const edited = xml.replaceAll("4815747", "1234567")
+      .replace('amount="10.00"', 'amount="20.00"')
+      .replace('fifoPnlRealized="150.00"', 'fifoPnlRealized="180.00"');
+    repo.importFlexXml(edited, "manual_file", { overwrite: true });
+    assert.ok(repo.deleteImport(first.importId, first.sha256));
+    assert.equal(repo.listCashTransactions()[0]?.underlyingConid, "1234567");
+    assert.ok(repo.listTrades().every(t => t.underlyingConid === "1234567"));
+  });
+});
+
+test("旧报表无法确定历史覆盖策略时阻止歧义重放", () => {
+  withRepo((repo, dir) => {
+    const xml = fs.readFileSync(OVERLAP_XML, "utf8");
+    repo.importFlexXml(xml);
+    const second = repo.importFlexXml(xml.replace('amount="10.00"', 'amount="15.00"'));
+    const third = repo.importFlexXml(xml.replace('amount="10.00"', 'amount="25.00"'), "manual_file", { overwrite: true });
+    const db = new DatabaseSync(path.join(dir, "ibkr.db"));
+    try {
+      db.prepare("DELETE FROM app_settings WHERE key = ?").run(`import_overwrite:${second.importId}`);
+    } finally {
+      db.close();
+    }
+    const snapshot = repo.readActivity();
+    assert.throws(() => repo.deleteImport(third.importId, third.sha256));
+    assert.deepEqual(repo.readActivity(), snapshot);
+    assert.equal(repo.listImports().length, 3);
   });
 });

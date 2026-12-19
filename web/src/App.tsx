@@ -121,7 +121,7 @@ export function App() {
             <label htmlFor="cutoff-date">起始计算日</label>
             <input
               id="cutoff-date"
-              type="date"
+              type="date" disabled={state.deleting}
               value={state.cutoffDate}
               onChange={(e) => {
                 void dashboardStore.updateCutoffDate(e.target.value);
@@ -142,7 +142,7 @@ export function App() {
           />
           <button
             className="btn"
-            disabled={state.importing}
+            disabled={state.importing || state.deleting}
             onClick={() => fileInputRef.current?.click()}
           >
             {state.importing ? "导入中..." : "导入历史 XML"}
@@ -179,7 +179,7 @@ export function App() {
 
           <button
             className="btn btn-primary"
-            disabled={state.syncing || !state.hasFlexCredentials || coolingUntil !== null}
+            disabled={state.deleting || state.syncing || !state.hasFlexCredentials || coolingUntil !== null}
             title={coolingUntil ? `IBKR 限流冷却中，${coolingUntil} 后可再试` : state.hasFlexCredentials ? "从 IBKR Flex 拉取最新报文并预览" : "请先填写 Flex 凭证"}
             onClick={() => {
               void dashboardStore.syncFlex();
@@ -333,6 +333,7 @@ export function App() {
                   <th className="left">查询名称</th>
                   <th className="left">日期区间</th>
                   <th className="left">导入时间</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -345,6 +346,14 @@ export function App() {
                       {imp.statementFrom ?? "--"} ~ {imp.statementTo ?? "--"}
                     </td>
                     <td className="left muted">{imp.importedAt.slice(0, 19).replace("T", " ")}</td>
+                    <td>
+                      <button className="btn neg" disabled={state.deleting || state.loading || state.importing ||
+                        state.syncing || state.previewQueue.length > 0} onClick={() => {
+                        if (window.confirm(`删除导入 #${imp.importId}（${imp.statementFrom ?? "--"} 至 ${imp.statementTo ?? "--"}）？\n\n将删除数据库中该次导入的独有成交、现金流水及持仓快照，并按其他报表恢复重叠数据。原始 XML 会保留。此操作无法一键撤销。`)) {
+                          void dashboardStore.deleteImport(imp);
+                        }
+                      }}>删除</button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
