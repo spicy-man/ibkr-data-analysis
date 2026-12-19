@@ -69,8 +69,12 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
     sendResult(res, await handleImportXml(ctx, req.body));
   });
 
-  app.put("/api/settings/flex-credentials", (req, res) => {
-    sendResult(res, handleSaveFlexCredentials(ctx, req.body));
+  app.put("/api/settings/flex-credentials", async (req, res) => {
+    try {
+      sendResult(res, await handleSaveFlexCredentials(ctx, req.body));
+    } catch {
+      res.status(500).json({ error: "保存 Flex 凭证或更新冷却状态失败" });
+    }
   });
 
   app.post("/api/imports/preview", async (req, res) => {
