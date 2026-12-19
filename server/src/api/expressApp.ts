@@ -2,6 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import express, { type Express, type Request, type Response } from "express";
 import {
+  handleCancelImport,
+  handleConfirmImport,
+  handlePreviewFlexSync,
+  handlePreviewXml,
   handleGetCalendar,
   handleGetPortfolio,
   handleGetSettings,
@@ -67,6 +71,34 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
 
   app.put("/api/settings/flex-credentials", (req, res) => {
     sendResult(res, handleSaveFlexCredentials(ctx, req.body));
+  });
+
+  app.post("/api/imports/preview", (req, res) => {
+    try {
+      sendResult(res, handlePreviewXml(ctx, req.body));
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Unexpected preview error" });
+    }
+  });
+
+  app.post("/api/imports/confirm", (req, res) => {
+    try {
+      sendResult(res, handleConfirmImport(ctx, req.body));
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Unexpected import error" });
+    }
+  });
+
+  app.delete("/api/imports/pending/:pendingId", (req, res) => {
+    sendResult(res, handleCancelImport(ctx, String(req.params.pendingId ?? "")));
+  });
+
+  app.post("/api/sync/flex/preview", async (_req, res) => {
+    try {
+      sendResult(res, await handlePreviewFlexSync(ctx));
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Unexpected sync error" });
+    }
   });
 
   app.post("/api/sync/flex", async (_req, res) => {

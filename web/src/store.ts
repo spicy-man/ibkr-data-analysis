@@ -2,6 +2,8 @@ import type {
   DailyCalendarEntry,
   ImportRecord,
   ImportSummary,
+  ImportPreview,
+  PendingImportPreview,
   PortfolioSummary,
   SymbolLedgerEvent,
 } from "../../shared/src/types";
@@ -12,6 +14,8 @@ export interface DashboardState {
   readonly loading: boolean;
   readonly syncing: boolean;
   readonly importing: boolean;
+  readonly previewQueue: readonly PendingImportPreview[];
+  readonly confirming: boolean;
   readonly error: string | null;
   readonly notice: string | null;
   readonly hasFlexCredentials: boolean;
@@ -30,6 +34,8 @@ const initialState: DashboardState = {
   loading: true,
   syncing: false,
   importing: false,
+  previewQueue: [],
+  confirming: false,
   error: null,
   notice: null,
   hasFlexCredentials: false,
@@ -186,31 +192,54 @@ export const dashboardStore = {
   async importXmlFiles(files: FileList | null): Promise<void> {
     if (!files || files.length === 0) return;
     patch({ importing: true, error: null, notice: null });
-    let insertedTrades = 0;
-    let insertedCash = 0;
-    let skippedDup = 0;
     try {
+      const queued: PendingImportPreview[] = [];
       for (const file of Array.from(files)) {
         const xmlText = await file.text();
-        const summary = await fetchJson<ImportSummary>("/api/imports/xml", {
-          method: "POST",
-          headers: { "Content-Type": "application/xml" },
-          body: xmlText,
-        });
-        if (summary.alreadyImported) skippedDup += 1;
-        insertedTrades += summary.tradesInserted;
-        insertedCash += summary.cashTxInserted;
+        const res = await fetchJson<{ pendingId: string; preview: ImportPreview }>(
+          "/api/imports/preview",
+          { method: "POST", headers: { "Content-Type": "application/xml" }, body: xmlText },
+        );
+        queued.push({ pendingId: res.pendingId, label: file.name, preview: res.preview });
       }
-      await this.refreshData();
-      patch({
-        importing: false,
-        notice: `导入完成：新增成交 ${insertedTrades} 笔、现金流水 ${insertedCash} 笔（跳过重复文件 ${skippedDup} 份）`,
-      });
+      patch({ importing: false, previewQueue: [...state.previewQueue, ...queued] });
     } catch (err) {
       patch({
         importing: false,
-        error: err instanceof Error ? err.message : "导入 XML 失败",
+        error: err instanceof Error ? err.message : "解析 XML 失败",
       });
+    }
+  },
+
+  async confirmPreview(overwrite: boolean): Promise<void> {
+    const current = state.previewQueue[0];
+    if (!current) return;
+    patch({ confirming: true, error: null });
+    try {
+      const summary = await fetchJson<ImportSummary>("/api/imports/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pendingId: current.pendingId, overwrite }),
+      });
+      await this.refreshData();
+      patch({
+        confirming: false,
+        previewQueue: state.previewQueue.slice(1),
+        notice: `已导入「${current.label}」：新增成交 ${summary.tradesInserted} 笔、现金流水 ${summary.cashTxInserted} 笔，覆盖更新 ${summary.tradesUpdated + summary.cashTxUpdated} 条`,
+      });
+    } catch (err) {
+      patch({ confirming: false, error: err instanceof Error ? err.message : "导入失败" });
+    }
+  },
+
+  async skipPreview(): Promise<void> {
+    const current = state.previewQueue[0];
+    if (!current) return;
+    patch({ previewQueue: state.previewQueue.slice(1) });
+    try {
+      await fetch(`/api/imports/pending/${encodeURIComponent(current.pendingId)}`, { method: "DELETE" });
+    } catch {
+      // 暂存项会在服务端自动过期，忽略清理失败。
     }
   },
 
@@ -230,13 +259,16 @@ export const dashboardStore = {
   async syncFlex(): Promise<void> {
     patch({ syncing: true, error: null, notice: null });
     try {
-      const summary = await fetchJson<ImportSummary>("/api/sync/flex", { method: "POST" });
-      await this.refreshData();
+      const res = await fetchJson<{ pendingId: string; preview: ImportPreview }>(
+        "/api/sync/flex/preview",
+        { method: "POST" },
+      );
       patch({
         syncing: false,
-        notice: summary.alreadyImported
-          ? "Flex 同步完成：无新增报文（幂等跳过）"
-          : `Flex 同步完成：新增成交 ${summary.tradesInserted} 笔、现金流水 ${summary.cashTxInserted} 笔`,
+        previewQueue: [
+          ...state.previewQueue,
+          { pendingId: res.pendingId, label: "Flex API 最新报表", preview: res.preview },
+        ],
       });
     } catch (err) {
       patch({

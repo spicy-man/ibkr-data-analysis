@@ -1,5 +1,6 @@
 import { useRef, useSyncExternalStore } from "react";
 import type { MergedPositionRow } from "../../shared/src/types";
+import { ImportPreviewModal } from "./ImportPreviewModal";
 import { formatMoney, formatQty, formatSignedMoney, pnlClassName } from "./format";
 import { dashboardStore, type ActiveTab } from "./store";
 
@@ -164,7 +165,7 @@ export function App() {
           <button
             className="btn btn-primary"
             disabled={state.syncing || !state.hasFlexCredentials}
-            title={state.hasFlexCredentials ? "从 IBKR Flex 拉取最新报文" : "请先填写 Flex 凭证"}
+            title={state.hasFlexCredentials ? "从 IBKR Flex 拉取最新报文并预览" : "请先填写 Flex 凭证"}
             onClick={() => {
               void dashboardStore.syncFlex();
             }}
@@ -173,6 +174,8 @@ export function App() {
           </button>
         </div>
       </header>
+
+      <ImportPreviewModal queue={state.previewQueue} />
 
       {state.error && (
         <div className="banner banner-error">

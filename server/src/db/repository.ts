@@ -4,7 +4,12 @@ import { DatabaseSync } from "node:sqlite";
 import type {
   AssetCategory,
   CashTransactionRecord,
+  ImportCalendarDay,
+  ImportChangedRecord,
+  ImportPositionDiffItem,
+  ImportPreview,
   ImportRecord,
+  ImportRecordCounts,
   ImportSourceType,
   ImportSummary,
   ParsedFlexReport,
@@ -109,6 +114,18 @@ interface RawRow {
   [key: string]: string | number | null;
 }
 
+function diffFields(
+  row: RawRow,
+  next: Readonly<Record<string, string>>,
+): { field: string; oldValue: string; newValue: string }[] {
+  const out: { field: string; oldValue: string; newValue: string }[] = [];
+  for (const [field, newValue] of Object.entries(next)) {
+    const oldValue = String(row[field] ?? "");
+    if (oldValue !== newValue) out.push({ field, oldValue, newValue });
+  }
+  return out;
+}
+
 export class SQLiteRepository {
   readonly #db: DatabaseSync;
   readonly #archiveDir: string | null;
@@ -139,10 +156,144 @@ export class SQLiteRepository {
     return target;
   }
 
+  previewFlexXml(xmlInput: string | Buffer): ImportPreview {
+    const buffer = typeof xmlInput === "string" ? Buffer.from(xmlInput, "utf8") : xmlInput;
+    const report = parseFlexXml(buffer);
+    const alreadyImported =
+      this.#db.prepare("SELECT 1 AS x FROM raw_xml_imports WHERE sha256 = ?").get(report.sha256) !==
+      undefined;
+
+    const days = new Map<string, { newTrades: number; newCash: number; changed: number }>();
+    const day = (d: string) => {
+      let v = days.get(d);
+      if (!v) {
+        v = { newTrades: 0, newCash: 0, changed: 0 };
+        days.set(d, v);
+      }
+      return v;
+    };
+    const changedRecords: ImportChangedRecord[] = [];
+
+    const tradeCounts = { total: report.trades.length, new: 0, unchanged: 0, changed: 0 };
+    const getTrade = this.#db.prepare("SELECT * FROM trades WHERE trade_id = ?");
+    for (const t of report.trades) {
+      const row = getTrade.get(t.tradeId) as RawRow | undefined;
+      if (!row) {
+        tradeCounts.new += 1;
+        day(t.tradeDate).newTrades += 1;
+        continue;
+      }
+      const fields = diffFields(row, {
+        account_id: t.accountId,
+        trade_date: t.tradeDate,
+        quantity: t.quantity,
+        trade_price: t.tradePrice,
+        proceeds: t.proceeds,
+        ib_commission: t.ibCommission,
+        fifo_pnl_realized: t.fifoPnlRealized,
+        notes: t.notes,
+      });
+      if (fields.length === 0) {
+        tradeCounts.unchanged += 1;
+      } else {
+        tradeCounts.changed += 1;
+        day(t.tradeDate).changed += 1;
+        changedRecords.push({ kind: "trade", id: t.tradeId, date: t.tradeDate, symbol: t.symbol, fields });
+      }
+    }
+
+    const cashCounts = { total: report.cashTransactions.length, new: 0, unchanged: 0, changed: 0 };
+    const getCash = this.#db.prepare("SELECT * FROM cash_transactions WHERE transaction_id = ?");
+    for (const c of report.cashTransactions) {
+      const row = getCash.get(c.transactionId) as RawRow | undefined;
+      if (!row) {
+        cashCounts.new += 1;
+        day(c.reportDate).newCash += 1;
+        continue;
+      }
+      const fields = diffFields(row, {
+        account_id: c.accountId,
+        report_date: c.reportDate,
+        tx_type: c.txType,
+        amount: c.amount,
+        description: c.description,
+      });
+      if (fields.length === 0) {
+        cashCounts.unchanged += 1;
+      } else {
+        cashCounts.changed += 1;
+        day(c.reportDate).changed += 1;
+        changedRecords.push({ kind: "cash", id: c.transactionId, date: c.reportDate, symbol: c.symbol, fields });
+      }
+    }
+
+    const calendar: ImportCalendarDay[] = [...days.entries()]
+      .map(([date, v]) => ({ date, ...v }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    // 持仓快照对比：每个账号取报文内最新快照日，与库中该账号最新快照比较。
+    const latestNewDate = new Map<string, string>();
+    for (const p of report.positions) {
+      const cur = latestNewDate.get(p.accountId);
+      if (!cur || p.snapshotDate > cur) latestNewDate.set(p.accountId, p.snapshotDate);
+    }
+    const newPos = report.positions.filter((p) => latestNewDate.get(p.accountId) === p.snapshotDate);
+    const oldPos = this.getLatestPositions().filter((p) => latestNewDate.has(p.accountId));
+    const key = (p: { accountId: string; conid: string }) => `${p.accountId}|${p.conid}`;
+    const oldMap = new Map(oldPos.map((p) => [key(p), p]));
+    const newMap = new Map(newPos.map((p) => [key(p), p]));
+    const item = (
+      p: { accountId: string; symbol: string; assetCategory: string },
+      oldQuantity: string,
+      newQuantity: string,
+    ): ImportPositionDiffItem => ({
+      accountId: p.accountId,
+      symbol: p.symbol,
+      assetCategory: p.assetCategory,
+      oldQuantity,
+      newQuantity,
+    });
+    const added: ImportPositionDiffItem[] = [];
+    const removed: ImportPositionDiffItem[] = [];
+    const changedPos: ImportPositionDiffItem[] = [];
+    for (const [k, p] of newMap) {
+      const o = oldMap.get(k);
+      if (!o) added.push(item(p, "0", p.quantity));
+      else if (o.quantity !== p.quantity) changedPos.push(item(p, o.quantity, p.quantity));
+    }
+    for (const [k, o] of oldMap) {
+      if (!newMap.has(k)) removed.push(item(o, o.quantity, "0"));
+    }
+    const dates = [...latestNewDate.values()].sort();
+    const prevDates = oldPos.map((p) => p.snapshotDate).sort();
+
+    return {
+      sha256: report.sha256,
+      alreadyImported,
+      statementFrom: report.statementFrom,
+      statementTo: report.statementTo,
+      accountIds: report.accountIds,
+      trades: tradeCounts as ImportRecordCounts,
+      cashTransactions: cashCounts as ImportRecordCounts,
+      changedRecords: changedRecords.slice(0, 100),
+      calendar,
+      positions: {
+        snapshotDate: dates.length > 0 ? dates[dates.length - 1]! : null,
+        previousSnapshotDate: prevDates.length > 0 ? prevDates[prevDates.length - 1]! : null,
+        added,
+        removed,
+        changed: changedPos,
+      },
+      warnings: report.warnings,
+    };
+  }
+
   importFlexXml(
     xmlInput: string | Buffer,
     sourceType: ImportSourceType = "manual_file",
+    options: { readonly overwrite?: boolean } = {},
   ): ImportSummary {
+    const overwrite = options.overwrite === true;
     const buffer = typeof xmlInput === "string" ? Buffer.from(xmlInput, "utf8") : xmlInput;
     const report = parseFlexXml(buffer);
     const archivedPath = this.#archiveXml(buffer, report);
@@ -163,6 +314,8 @@ export class SQLiteRepository {
         tradesSkipped: report.trades.length,
         cashTxInserted: 0,
         cashTxSkipped: report.cashTransactions.length,
+        tradesUpdated: 0,
+        cashTxUpdated: 0,
         warnings: report.warnings,
       };
     }
@@ -249,9 +402,41 @@ export class SQLiteRepository {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
 
+      const updateTrade = this.#db.prepare(
+        `UPDATE trades SET account_id = ?, trade_date = ?, settle_date = ?, quantity = ?,
+           trade_price = ?, proceeds = ?, ib_commission = ?, fifo_pnl_realized = ?, notes = ?,
+           import_id = ? WHERE trade_id = ?`,
+      );
+      const getTrade = this.#db.prepare("SELECT * FROM trades WHERE trade_id = ?");
       let tradesInserted = 0;
       let tradesSkipped = 0;
+      let tradesUpdated = 0;
       for (const t of report.trades) {
+        if (overwrite) {
+          const row = getTrade.get(t.tradeId) as RawRow | undefined;
+          if (row) {
+            const fields = diffFields(row, {
+              account_id: t.accountId,
+              trade_date: t.tradeDate,
+              quantity: t.quantity,
+              trade_price: t.tradePrice,
+              proceeds: t.proceeds,
+              ib_commission: t.ibCommission,
+              fifo_pnl_realized: t.fifoPnlRealized,
+              notes: t.notes,
+            });
+            if (fields.length > 0) {
+              updateTrade.run(
+                t.accountId, t.tradeDate, t.settleDate, t.quantity, t.tradePrice, t.proceeds,
+                t.ibCommission, t.fifoPnlRealized, t.notes, importId, t.tradeId,
+              );
+              tradesUpdated += 1;
+            } else {
+              tradesSkipped += 1;
+            }
+            continue;
+          }
+        }
         const res = insertTrade.run(
           t.tradeId,
           t.accountId,
@@ -285,9 +470,37 @@ export class SQLiteRepository {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
 
+      const updateCash = this.#db.prepare(
+        `UPDATE cash_transactions SET account_id = ?, report_date = ?, tx_type = ?, amount = ?,
+           description = ?, import_id = ? WHERE transaction_id = ?`,
+      );
+      const getCash = this.#db.prepare("SELECT * FROM cash_transactions WHERE transaction_id = ?");
       let cashTxInserted = 0;
       let cashTxSkipped = 0;
+      let cashTxUpdated = 0;
       for (const tx of report.cashTransactions) {
+        if (overwrite) {
+          const row = getCash.get(tx.transactionId) as RawRow | undefined;
+          if (row) {
+            const fields = diffFields(row, {
+              account_id: tx.accountId,
+              report_date: tx.reportDate,
+              tx_type: tx.txType,
+              amount: tx.amount,
+              description: tx.description,
+            });
+            if (fields.length > 0) {
+              updateCash.run(
+                tx.accountId, tx.reportDate, tx.txType, tx.amount, tx.description, importId,
+                tx.transactionId,
+              );
+              cashTxUpdated += 1;
+            } else {
+              cashTxSkipped += 1;
+            }
+            continue;
+          }
+        }
         const res = insertCash.run(
           tx.transactionId,
           tx.accountId,
@@ -316,6 +529,8 @@ export class SQLiteRepository {
         tradesSkipped,
         cashTxInserted,
         cashTxSkipped,
+        tradesUpdated,
+        cashTxUpdated,
         warnings: report.warnings,
       };
     } catch (err) {

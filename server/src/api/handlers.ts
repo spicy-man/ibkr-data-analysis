@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import type { AppConfig } from "../config.ts";
 import { isValidIsoDate } from "../config.ts";
@@ -16,7 +17,33 @@ export interface ApiContext {
   readonly repo: SQLiteRepository;
   config: AppConfig;
   readonly envPath?: string;
+  pendingImports?: Map<string, PendingImport>;
   readonly flexFetch?: () => Promise<Buffer>;
+}
+
+export interface PendingImport {
+  readonly buffer: Buffer;
+  readonly sourceType: "manual_file" | "flex_api";
+  readonly createdAt: number;
+}
+
+const PENDING_TTL_MS = 30 * 60 * 1000;
+const PENDING_MAX = 20;
+
+function stagePending(ctx: ApiContext, buffer: Buffer, sourceType: PendingImport["sourceType"]): string {
+  const map = (ctx.pendingImports ??= new Map());
+  const now = Date.now();
+  for (const [id, p] of map) {
+    if (now - p.createdAt > PENDING_TTL_MS) map.delete(id);
+  }
+  while (map.size >= PENDING_MAX) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+  const id = crypto.randomUUID();
+  map.set(id, { buffer, sourceType, createdAt: now });
+  return id;
 }
 
 const CUTOFF_SETTING_KEY = "cutoff_date";
@@ -191,5 +218,69 @@ export function handleSaveFlexCredentials(ctx: ApiContext, body: unknown): ApiRe
     fs.writeFileSync(ctx.envPath, next, { mode: 0o600 });
   }
   ctx.config = { ...ctx.config, flexToken: token, flexQueryId: queryId };
+  return { status: 200, body: { ok: true } };
+}
+
+function extractXml(xmlInput: unknown): string | null {
+  if (typeof xmlInput === "string") return xmlInput.trim() ? xmlInput : null;
+  if (xmlInput && typeof xmlInput === "object" && "xml" in xmlInput) {
+    const c = (xmlInput as { xml?: unknown }).xml;
+    if (typeof c === "string" && c.trim()) return c;
+  }
+  return null;
+}
+
+export function handlePreviewXml(ctx: ApiContext, xmlInput: unknown): ApiResult {
+  const xml = extractXml(xmlInput);
+  if (!xml) return { status: 400, body: { error: "Missing XML payload" } };
+  try {
+    const buffer = Buffer.from(xml, "utf8");
+    const preview = ctx.repo.previewFlexXml(buffer);
+    const pendingId = stagePending(ctx, buffer, "manual_file");
+    return { status: 200, body: { pendingId, preview } };
+  } catch (err) {
+    if (err instanceof FlexParseError) return { status: 400, body: { error: err.message } };
+    throw err;
+  }
+}
+
+export async function handlePreviewFlexSync(ctx: ApiContext): Promise<ApiResult> {
+  try {
+    const buffer = ctx.flexFetch
+      ? await ctx.flexFetch()
+      : await fetchFlexStatement({ token: ctx.config.flexToken, queryId: ctx.config.flexQueryId });
+    const preview = ctx.repo.previewFlexXml(buffer);
+    const pendingId = stagePending(ctx, buffer, "flex_api");
+    return { status: 200, body: { pendingId, preview } };
+  } catch (err) {
+    if (err instanceof FlexApiError) {
+      return { status: 502, body: { error: err.message, code: err.code } };
+    }
+    if (err instanceof FlexParseError) return { status: 502, body: { error: err.message } };
+    throw err;
+  }
+}
+
+export function handleConfirmImport(ctx: ApiContext, body: unknown): ApiResult {
+  const b = (body ?? {}) as { pendingId?: unknown; overwrite?: unknown };
+  const pendingId = typeof b.pendingId === "string" ? b.pendingId : "";
+  const pending = ctx.pendingImports?.get(pendingId);
+  if (!pending) {
+    return { status: 404, body: { error: "预览已过期或不存在，请重新获取" } };
+  }
+  try {
+    const summary = ctx.repo.importFlexXml(pending.buffer, pending.sourceType, {
+      overwrite: b.overwrite === true,
+    });
+    ctx.pendingImports?.delete(pendingId);
+    return { status: 200, body: summary };
+  } catch (err) {
+    if (err instanceof FlexParseError) return { status: 400, body: { error: err.message } };
+    throw err;
+  }
+}
+
+export function handleCancelImport(ctx: ApiContext, pendingId: string): ApiResult {
+  ctx.pendingImports?.delete(pendingId);
   return { status: 200, body: { ok: true } };
 }
