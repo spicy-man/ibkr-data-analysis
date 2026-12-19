@@ -144,23 +144,34 @@ export function App() {
             {state.importing ? "导入中..." : "导入历史 XML"}
           </button>
 
-          {!state.hasFlexCredentials && (
-            <form
-              className="control-group"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const data = new FormData(e.currentTarget);
-                void dashboardStore.saveFlexCredentials(
-                  String(data.get("token") ?? ""),
-                  String(data.get("queryId") ?? ""),
-                );
-              }}
-            >
-              <input name="token" type="password" placeholder="Flex Token" required autoComplete="off" />
-              <input name="queryId" placeholder="Query ID" required autoComplete="off" />
-              <button className="btn" type="submit">保存凭证</button>
-            </form>
-          )}
+          <form
+            className="control-group"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const form = e.currentTarget;
+              const data = new FormData(form);
+              void dashboardStore
+                .saveFlexCredentials(String(data.get("token") ?? ""), String(data.get("queryId") ?? ""))
+                .then((ok) => {
+                  if (ok) form.reset();
+                });
+            }}
+          >
+            <input
+              name="token"
+              type="password"
+              placeholder={state.hasFlexCredentials ? "Flex Token（已配置，可重填更换）" : "Flex Token"}
+              required
+              autoComplete="off"
+            />
+            <input
+              name="queryId"
+              placeholder={state.hasFlexCredentials ? "Query ID（已配置，可重填更换）" : "Query ID"}
+              required
+              autoComplete="off"
+            />
+            <button className="btn" type="submit">保存凭证</button>
+          </form>
 
           <button
             className="btn btn-primary"

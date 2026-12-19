@@ -243,7 +243,7 @@ export const dashboardStore = {
     }
   },
 
-  async saveFlexCredentials(token: string, queryId: string): Promise<void> {
+  async saveFlexCredentials(token: string, queryId: string): Promise<boolean> {
     try {
       await fetchJson("/api/settings/flex-credentials", {
         method: "PUT",
@@ -251,8 +251,10 @@ export const dashboardStore = {
         body: JSON.stringify({ token, queryId }),
       });
       patch({ hasFlexCredentials: true, error: null, notice: "Flex 凭证已保存到本地 .env" });
+      return true;
     } catch (err) {
       patch({ error: err instanceof Error ? err.message : "保存失败" });
+      return false;
     }
   },
 
