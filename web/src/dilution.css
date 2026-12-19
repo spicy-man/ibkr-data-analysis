@@ -1,0 +1,117 @@
+.sim-open, .sim-body button {
+  cursor: pointer;
+  font: inherit;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.sim-open {
+  margin-left: 8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #e0f5f1;
+  font-size: 12px;
+}
+.sim-open:hover, .sim-body button:hover { text-decoration: underline; }
+.sim {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(680px, 100%);
+  height: 100dvh;
+  max-height: none;
+  max-width: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink);
+  background: white;
+  box-shadow: -12px 0 40px #11182715;
+  font-variant-numeric: tabular-nums;
+  overscroll-behavior: contain;
+}
+.sim::backdrop { background: #11182766; }
+body:has(.sim[open]) { overflow: hidden; }
+.sim header, .sim h3, .sim-chart footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sim header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: white;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--border);
+}
+.sim h2 { font-size: 19px; margin: 0; }
+.sim h3 { font-size: 15px; margin: 24px 0 10px; }
+.sim small, .sim p, .sim-snapshot, .sim-fields, .sim-chart {
+  font-size: 12px;
+  color: #526074;
+  font-weight: 400;
+}
+.sim p { margin: 8px 0 14px; }
+.sim-body { padding: 18px 24px 40px; }
+.sim-fields, .sim-snapshot, .sim-results, .sim-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.sim-snapshot b { display: block; color: var(--ink); font-size: 15px; }
+.sim-modes, .sim-results { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.sim-modes { margin: 20px 0 16px; padding: 4px; gap: 4px; background: var(--bg); border-radius: 10px; }
+.sim-modes button { color: #465268; padding: 8px 0; border-radius: 7px; font-weight: 600; }
+.sim-modes button[aria-pressed=true] { background: white; color: var(--accent); box-shadow: 0 1px 4px #14223022; }
+.sim-fields input, .sim-fields select {
+  margin-top: 5px;
+  width: 100%;
+  height: 38px;
+  background: white;
+  border: 1px solid #cbd5df;
+  border-radius: 7px;
+  color: var(--ink);
+  padding: 0 9px;
+  font-size: 15px;
+  outline-color: var(--accent);
+}
+.sim-results {
+  padding: 16px;
+  border-radius: 12px;
+  background: #0b5b57;
+  color: #d0f3ea;
+  font-size: 13px;
+}
+.sim-results strong { display: block; color: white; font-size: 20px; margin-top: 3px; }
+.sim-results small { grid-column: 1 / -1; color: inherit; border-top: 1px solid #ffffff40; padding-top: 9px; }
+.sim .sim-alert { background: var(--warn-bg); color: var(--warn-ink); padding: 12px; border-radius: 8px; }
+.sim th, .sim td { padding: 7px 9px; font-size: 13px; }
+.sim tr > :first-child { text-align: left; }
+.sim .sim-current { background: var(--badge-bg); color: var(--accent); font-weight: 600; }
+.sim-chart { display: grid; grid-template-columns: auto 1fr; gap: 6px; }
+.sim-chart div { display: flex; flex-direction: column; justify-content: space-between; }
+.sim-chart svg { width: 100%; min-width: 0; }
+.sim-chart footer { grid-column: 2; }
+.sim-chart b { color: var(--accent); }
+@media (max-width: 540px) {
+  .sim header, .sim-body { padding: 14px; }
+  .sim-fields, .sim-snapshot { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sim-results { padding: 12px; gap: 6px; }
+  .sim-results strong { font-size: 15px; }
+  .sim th, .sim td { font-size: 12px; padding: 7px 5px; }
+  .sim-chart footer { grid-column: 1 / -1; }
+}
+.sim-toggle { display: flex; gap: 22px; margin: 18px 0; border-bottom: 1px solid var(--border); }
+.sim-toggle button { padding: 8px 2px; color: var(--muted); font-weight: 600; }
+.sim-toggle button[aria-pressed=true] { color: var(--accent); border-bottom: 3px solid var(--accent); }
+.sim-fields .sim-fill { align-self: end; height: 38px; background: var(--badge-bg); }
+.sim-fill:disabled { color: var(--muted); cursor: default; }
+.batch-table { margin-bottom: 16px; }
+.batch-table input { border: 1px solid #cbd5df; border-radius: 6px; padding: 6px; width: 90px;
+  text-align: right; font: inherit; outline-color: var(--accent); }
+.batch-table span { display: block; font-size: 12px; color: #526074; }
+@media (max-width: 540px) { .batch-table input { width: 68px; } }

@@ -1,4 +1,5 @@
-import { useRef, useSyncExternalStore } from "react";
+import { DilutionPanel } from "./DilutionPanel";
+import { useState, useRef, useSyncExternalStore } from "react";
 import type { MergedPositionRow } from "../../shared/src/types";
 import { ImportPreviewModal } from "./ImportPreviewModal";
 import { formatMoney, formatQty, formatSignedMoney, pnlClassName } from "./format";
@@ -13,6 +14,8 @@ function PositionTable({
   emptyText: string;
   onSelect: (conid: string, symbol: string) => void;
 }) {
+  const [selected, select] = useState<string | null>(null);
+  const active = rows.find(row => row.underlyingConid === selected && row.direction === "LONG");
   if (rows.length === 0) {
     return <div className="empty-state">{emptyText}</div>;
   }
@@ -76,6 +79,13 @@ function PositionTable({
                 </td>
                 <td className={pnlClassName(row.dilutedUnitCost)}>
                   <strong>{formatMoney(row.dilutedUnitCost)}</strong>
+                  {row.direction === "LONG" && (
+                    <button className="sim-open" aria-label={row.underlyingSymbol + " 摊薄推演"}
+                      onClick={event => {
+                        event.stopPropagation();
+                        select(row.underlyingConid);
+                      }}>推演</button>
+                  )}
                 </td>
                 <td className={pnlClassName(row.unrealizedPnl)}>
                   {formatSignedMoney(row.unrealizedPnl)}
@@ -85,6 +95,7 @@ function PositionTable({
           })}
         </tbody>
       </table>
+      {active && <DilutionPanel key={active.underlyingConid} row={active} close={() => select(null)} />}
     </div>
   );
 }
