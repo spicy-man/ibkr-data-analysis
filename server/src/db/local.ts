@@ -12,7 +12,7 @@ type LocalScope = { kind: "standalone" } | { kind: "ledger"; ledgerId: string; a
 export function openLocalRepository(
   config: Pick<AppConfig, "dataDir" | "dbPath" | "archiveDir">,
   scope: LocalScope,
-): AnalysisRepository & { close(): void } {
+): AnalysisRepository & { close(): void; rebuildCopy(): string } {
   if (scope.kind === "standalone") {
     const repo = new SQLiteRepository(config.dbPath, config.archiveDir);
     if (repo.getSetting("ledger_binding") !== null) {

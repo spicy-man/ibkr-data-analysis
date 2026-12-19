@@ -153,6 +153,7 @@ test("negative diluted unit cost when cumulative profits exceed principal", () =
   );
   const nvda = summary.openPositions[0];
   assert.ok(nvda && nvda.dilutedUnitCost !== null);
+  assert.ok(nvda.dilutedTotalCost);
   assert.ok(parseDecimal(nvda.dilutedTotalCost) < 0n);
   assert.ok(parseDecimal(nvda.dilutedUnitCost) < 0n);
 });

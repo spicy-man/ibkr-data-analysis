@@ -3,6 +3,7 @@ import type {
   FlexPurpose,
   FlexStatus,
   ImportRecord,
+  ImportIntegrity,
   ImportSummary,
   ImportPreview,
   PendingImportPreview,
@@ -25,6 +26,7 @@ export interface DashboardState extends FlexStatus {
   readonly cutoffDate: string;
   readonly activeTab: ActiveTab;
   readonly portfolio: PortfolioSummary | null;
+  readonly unavailable: ImportIntegrity | null;
   readonly calendar: readonly DailyCalendarEntry[];
   readonly imports: readonly ImportRecord[];
   readonly selectedConid: string | null;
@@ -49,6 +51,7 @@ const initialState: DashboardState = {
   cutoffDate: "",
   activeTab: "open",
   portfolio: null,
+  unavailable: null,
   calendar: [],
   imports: [],
   selectedConid: null,
@@ -157,14 +160,18 @@ export const dashboardStore = {
     const cutoff = cutoffOverride ?? state.cutoffDate;
     const qs = cutoff ? `?cutoffDate=${encodeURIComponent(cutoff)}` : "";
     try {
-      const [portfolio, calendarResp, importsResp] = await Promise.all([
-        fetchJson<PortfolioSummary>(`/api/portfolio${qs}`),
+      const [portfolioResponse, calendarResp, importsResp] = await Promise.all([
+        request(`/api/portfolio${qs}`),
         fetchJson<{ entries: DailyCalendarEntry[] }>(`/api/calendar${qs}`),
         fetchJson<{ imports: ImportRecord[] }>("/api/imports"),
       ]);
+      const body = await portfolioResponse.json() as PortfolioSummary & { error?: string };
+      if (!portfolioResponse.ok && !(portfolioResponse.status === 409 && body.integrity?.unavailable))
+        throw new Error(body.error ?? "持仓加载失败");
       patch({
         loading: false,
-        portfolio,
+        unavailable: body.integrity?.unavailable ? body.integrity : null,
+        portfolio: portfolioResponse.ok ? body : null,
         calendar: calendarResp.entries,
         imports: importsResp.imports,
         error: null,
@@ -172,6 +179,7 @@ export const dashboardStore = {
     } catch (err) {
       patch({
         loading: false,
+        portfolio: null,
         error: err instanceof Error ? err.message : "刷新数据失败",
       });
     }
@@ -267,14 +275,22 @@ export const dashboardStore = {
 
   async confirmPreview(overwrite: boolean): Promise<void> {
     const current = state.previewQueue[0];
-    if (!current) return;
+    if (!current || state.confirming) return;
     patch({ confirming: true, error: null });
     try {
-      const summary = await fetchJson<ImportSummary>("/api/imports/confirm", {
+      const response = await request("/api/imports/confirm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pendingId: current.pendingId, overwrite }),
       });
+      if (response.status === 409) {
+        const next = await response.json() as PendingImportPreview;
+        patch({ confirming: false, previewQueue: [{ ...next, label: current.label }, ...state.previewQueue.slice(1)],
+          error: "账本已更新，请核对新预览并重新确认" });
+        return;
+      }
+      const summary = await response.json() as ImportSummary & { error?: string };
+      if (!response.ok) throw new Error(summary.error ?? "导入失败");
       await this.refreshData();
       patch({
         confirming: false,
@@ -288,7 +304,7 @@ export const dashboardStore = {
 
   async skipPreview(): Promise<void> {
     const current = state.previewQueue[0];
-    if (!current) return;
+    if (!current || state.confirming) return;
     patch({ previewQueue: state.previewQueue.slice(1) });
     try {
       await request(`/api/imports/pending/${encodeURIComponent(current.pendingId)}`, { method: "DELETE" });

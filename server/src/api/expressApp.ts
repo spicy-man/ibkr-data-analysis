@@ -84,7 +84,11 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
   });
 
   app.post("/api/imports/xml", async (req, res) => {
-    sendResult(res, await handleImportXml(ctx, req.body));
+    try {
+      sendResult(res, await handleImportXml(ctx, req.body));
+    } catch {
+      res.status(500).json({ error: "报表导入失败，请检查本地归档与账本" });
+    }
   });
 
   app.put("/api/settings/flex-credentials", async (req, res) => {
@@ -102,16 +106,16 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
   app.post("/api/imports/preview", async (req, res) => {
     try {
       sendResult(res, await handlePreviewXml(ctx, req.body));
-    } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : "Unexpected preview error" });
+    } catch {
+      res.status(500).json({ error: "报表处理失败，请检查本地归档与账本" });
     }
   });
 
   app.post("/api/imports/confirm", async (req, res) => {
     try {
       sendResult(res, await handleConfirmImport(ctx, req.body));
-    } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : "Unexpected import error" });
+    } catch {
+      res.status(500).json({ error: "报表处理失败，请检查本地归档与账本" });
     }
   });
 
@@ -122,17 +126,16 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
   app.post("/api/sync/flex/preview", async (_req, res) => {
     try {
       sendResult(res, await handlePreviewFlexSync(ctx));
-    } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : "Unexpected sync error" });
+    } catch {
+      res.status(500).json({ error: "报表处理失败，请检查本地归档与账本" });
     }
   });
 
   app.post("/api/sync/flex", async (_req, res) => {
     try {
       sendResult(res, await handleSyncFlex(ctx));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unexpected sync error";
-      res.status(500).json({ error: msg });
+    } catch {
+      res.status(500).json({ error: "报表处理失败，请检查本地归档与账本" });
     }
   });
 

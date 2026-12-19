@@ -1,4 +1,5 @@
 import type { ActivitySnapshot, AnalysisRepository } from "./analysisRepository.ts";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -17,7 +18,7 @@ import type {
   PositionSnapshot,
   TradeRecord,
 } from "../../../shared/src/types.ts";
-import { parseFlexXml } from "../parser/flexXml.ts";
+import { FlexParseError, parseFlexXml } from "../parser/flexXml.ts";
 
 const SCHEMA_SQL = `
 PRAGMA foreign_keys = ON;
@@ -33,6 +34,19 @@ CREATE TABLE IF NOT EXISTS raw_xml_imports (
   statement_to TEXT,
   file_path TEXT,
   account_ids_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS report_state (
+  import_id INTEGER PRIMARY KEY REFERENCES raw_xml_imports(import_id) ON DELETE CASCADE,
+  sections TEXT NOT NULL,
+  warnings TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS snapshot_dates (
+  account_id TEXT NOT NULL,
+  snapshot_date TEXT NOT NULL,
+  import_id INTEGER NOT NULL REFERENCES raw_xml_imports(import_id),
+  PRIMARY KEY (account_id, snapshot_date)
 );
 
 CREATE TABLE IF NOT EXISTS position_snapshots (
@@ -115,12 +129,50 @@ interface RawRow {
   [key: string]: string | number | null;
 }
 
+function tradeFields(t: TradeRecord) {
+  return {
+    account_id: t.accountId,
+    trade_date: t.tradeDate,
+    settle_date: t.settleDate,
+    asset_category: t.assetCategory,
+    conid: t.conid,
+    underlying_conid: t.underlyingConid,
+    symbol: t.symbol,
+    underlying_symbol: t.underlyingSymbol,
+    buy_sell: t.buySell,
+    open_close: t.openClose,
+    quantity: t.quantity,
+    trade_price: t.tradePrice,
+    proceeds: t.proceeds,
+    ib_commission: t.ibCommission,
+    fifo_pnl_realized: t.fifoPnlRealized,
+    notes: t.notes,
+    transaction_type: t.transactionType,
+    currency: t.currency,
+  };
+}
+
+function cashFields(tx: CashTransactionRecord) {
+  return {
+    account_id: tx.accountId,
+    report_date: tx.reportDate,
+    tx_type: tx.txType,
+    conid: tx.conid,
+    underlying_conid: tx.underlyingConid,
+    symbol: tx.symbol,
+    amount: tx.amount,
+    currency: tx.currency,
+    description: tx.description,
+  };
+}
+
 function diffFields(
   row: RawRow,
-  next: Readonly<Record<string, string>>,
+  next: Readonly<Record<string, string | null>>,
 ): { field: string; oldValue: string; newValue: string }[] {
   const out: { field: string; oldValue: string; newValue: string }[] = [];
-  for (const [field, newValue] of Object.entries(next)) {
+  for (const [field, value] of Object.entries(next)) {
+    const newValue = value ?? "";
     const oldValue = String(row[field] ?? "");
     if (oldValue !== newValue) out.push({ field, oldValue, newValue });
   }
@@ -144,13 +196,28 @@ export class SQLiteRepository implements AnalysisRepository {
     this.#db.exec(SCHEMA_SQL);
   }
 
-  // Named databases namespace broker IDs by subaccount. Legacy databases keep raw IDs.
+  #revision(): string {
+    return this.#db.prepare("SELECT import_id FROM raw_xml_imports ORDER BY import_id").all()
+      .map(row => row.import_id).join(",");
+  }
+
+  #legacy() {
+    return !!this.#db.prepare(`SELECT 1 FROM raw_xml_imports LEFT JOIN report_state USING(import_id)
+      WHERE report_state.import_id IS NULL LIMIT 1`).get();
+  }
+
+  #latestDates() {
+    const rows = this.#db.prepare("SELECT account_id, MAX(snapshot_date) AS d FROM snapshot_dates GROUP BY account_id").all();
+    return new Map(rows.map(r => [String(r.account_id), String(r.d)]));
+  }
+
+  // New imports always namespace broker IDs by subaccount, including standalone databases.
   #key(account: string, id: string): string {
-    return this.#accounts ? JSON.stringify([account, id]) : id;
+    return JSON.stringify([account, id]);
   }
 
   #brokerId(key: string): string {
-    return this.#accounts ? JSON.parse(key)[1] : key;
+    return key.startsWith("[") ? JSON.parse(key)[1] : key;
   }
 
   close(): void {
@@ -161,17 +228,32 @@ export class SQLiteRepository implements AnalysisRepository {
     if (!this.#archiveDir) return null;
     const anchorDate = report.statementTo ?? new Date().toISOString().slice(0, 10);
     const target = path.join(this.#archiveDir, `${anchorDate}_${report.sha256.slice(0, 12)}.xml`);
-    if (!fs.existsSync(target)) {
-      const tmp = `${target}.tmp`;
-      fs.writeFileSync(tmp, buffer);
+    if (fs.lstatSync(target, { throwIfNoEntry: false })) {
+      if (!fs.lstatSync(target).isFile() || createHash("sha256").update(fs.readFileSync(target)).digest("hex") !== report.sha256)
+        throw new FlexParseError("已有归档无法通过完整性检查，已取消导入");
+    } else {
+      const tmp = `${target}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, buffer, { flag: "wx" });
       fs.renameSync(tmp, target);
     }
     return target;
   }
 
   previewFlexXml(xmlInput: string | Uint8Array): ImportPreview {
-    const buffer = typeof xmlInput === "string" ? Buffer.from(xmlInput, "utf8") : Buffer.from(xmlInput.buffer, xmlInput.byteOffset, xmlInput.byteLength);
-    const report = parseFlexXml(buffer, this.#accounts);
+    const report = parseFlexXml(typeof xmlInput === "string" ? xmlInput : Buffer.from(xmlInput), this.#accounts);
+    this.#db.exec("BEGIN");
+    try {
+      const result = this.#preview(report);
+      this.#db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  #preview(report: ParsedFlexReport): ImportPreview {
+    if (this.#legacy()) throw new FlexParseError("旧库区段状态待核，请先在副本重建核对");
     const alreadyImported =
       this.#db.prepare("SELECT 1 AS x FROM raw_xml_imports WHERE sha256 = ?").get(report.sha256) !==
       undefined;
@@ -196,16 +278,7 @@ export class SQLiteRepository implements AnalysisRepository {
         day(t.tradeDate).newTrades += 1;
         continue;
       }
-      const fields = diffFields(row, {
-        account_id: t.accountId,
-        trade_date: t.tradeDate,
-        quantity: t.quantity,
-        trade_price: t.tradePrice,
-        proceeds: t.proceeds,
-        ib_commission: t.ibCommission,
-        fifo_pnl_realized: t.fifoPnlRealized,
-        notes: t.notes,
-      });
+      const fields = alreadyImported ? [] : diffFields(row, tradeFields(t));
       if (fields.length === 0) {
         tradeCounts.unchanged += 1;
       } else {
@@ -224,13 +297,7 @@ export class SQLiteRepository implements AnalysisRepository {
         day(c.reportDate).newCash += 1;
         continue;
       }
-      const fields = diffFields(row, {
-        account_id: c.accountId,
-        report_date: c.reportDate,
-        tx_type: c.txType,
-        amount: c.amount,
-        description: c.description,
-      });
+      const fields = alreadyImported ? [] : diffFields(row, cashFields(c));
       if (fields.length === 0) {
         cashCounts.unchanged += 1;
       } else {
@@ -246,9 +313,22 @@ export class SQLiteRepository implements AnalysisRepository {
 
     // 持仓快照对比：每个账号取报文内最新快照日，与库中该账号最新快照比较。
     const latestNewDate = new Map<string, string>();
-    for (const p of report.positions) {
-      const cur = latestNewDate.get(p.accountId);
-      if (!cur || p.snapshotDate > cur) latestNewDate.set(p.accountId, p.snapshotDate);
+    const latest = this.#latestDates();
+    const sameDayChanges: string[] = [];
+    const existingDay = this.#db.prepare("SELECT 1 FROM snapshot_dates WHERE account_id=? AND snapshot_date=?");
+    for (const { accountId, snapshotDate } of report.sections) {
+      if (!snapshotDate || alreadyImported) continue;
+      if (existingDay.get(accountId, snapshotDate)) {
+        const before = this.#positions(accountId, snapshotDate);
+        const after = report.positions.filter(p => p.accountId === accountId && p.snapshotDate === snapshotDate);
+        const byId = new Map(before.map(p => [p.conid, JSON.stringify(p)]));
+        if (before.length !== after.length || after.some(p => byId.get(p.conid) !== JSON.stringify(p))) {
+          sameDayChanges.push(accountId + " · " + snapshotDate);
+        }
+      }
+      if (snapshotDate >= (latest.get(accountId) ?? "") && snapshotDate > (latestNewDate.get(accountId) ?? "")) {
+        latestNewDate.set(accountId, snapshotDate);
+      }
     }
     const newPos = report.positions.filter((p) => latestNewDate.get(p.accountId) === p.snapshotDate);
     const oldPos = this.getLatestPositions().filter((p) => latestNewDate.has(p.accountId));
@@ -278,11 +358,14 @@ export class SQLiteRepository implements AnalysisRepository {
       if (!newMap.has(k)) removed.push(item(o, o.quantity, "0"));
     }
     const dates = [...latestNewDate.values()].sort();
-    const prevDates = oldPos.map((p) => p.snapshotDate).sort();
+    const prevDates = [...latestNewDate.keys()].flatMap(id => latest.get(id) ?? []).sort();
 
     return {
       sha256: report.sha256,
       alreadyImported,
+      sections: report.sections,
+      sameDayChanges,
+      revision: this.#revision(),
       statementFrom: report.statementFrom,
       statementTo: report.statementTo,
       accountIds: report.accountIds,
@@ -304,12 +387,12 @@ export class SQLiteRepository implements AnalysisRepository {
   importFlexXml(
     xmlInput: string | Uint8Array,
     sourceType: ImportSourceType = "manual_file",
-    options: { readonly overwrite?: boolean } = {},
+    options: { readonly overwrite?: boolean; readonly revision?: string } = {},
   ): ImportSummary {
     const overwrite = options.overwrite === true;
     const buffer = typeof xmlInput === "string" ? Buffer.from(xmlInput, "utf8") : Buffer.from(xmlInput.buffer, xmlInput.byteOffset, xmlInput.byteLength);
     const report = parseFlexXml(buffer, this.#accounts);
-    const archivedPath = this.#archiveXml(buffer, report);
+    if (this.#legacy()) throw new FlexParseError("旧库区段状态待核，请先在副本重建核对");
     const nowIso = new Date().toISOString();
 
     const existing = this.#db
@@ -333,8 +416,16 @@ export class SQLiteRepository implements AnalysisRepository {
       };
     }
 
-    this.#db.exec("BEGIN");
+    this.#db.exec("BEGIN IMMEDIATE");
     try {
+      if (options.revision !== undefined && this.#revision() !== options.revision)
+        throw new FlexParseError("账本已变化，请重新预览");
+      if (options.overwrite === undefined) {
+        const preview = this.#preview(report);
+        if (preview.sameDayChanges.length || preview.changedRecords.length)
+          throw new FlexParseError("存在同日快照或流水更正，请预览并选择保留或覆盖");
+      }
+      const archivedPath = this.#archiveXml(buffer, report);
       const insertImport = this.#db
         .prepare(
           `INSERT INTO raw_xml_imports (
@@ -372,35 +463,33 @@ export class SQLiteRepository implements AnalysisRepository {
   }
 
   #applyReport(report: ParsedFlexReport, importId: number, overwrite: boolean | null) {
-      const upsertPos = this.#db.prepare(
+      const snapshotOverwrite = this.getSetting(`legacy_snapshot:${importId}`) === "1" ? true : overwrite;
+      this.#db.prepare("INSERT INTO report_state VALUES (?, ?, ?)").run(
+        importId, JSON.stringify(report.sections), JSON.stringify(report.warnings));
+      const accepted = new Set<string>();
+      for (const { accountId, snapshotDate } of report.sections) {
+        if (!snapshotDate) continue;
+        const existing = this.#db.prepare("SELECT 1 FROM snapshot_dates WHERE account_id=? AND snapshot_date=?")
+          .get(accountId, snapshotDate);
+        if (existing && snapshotOverwrite === false) continue;
+        if (existing && snapshotOverwrite === null) throw new Error("Unknown historical snapshot decision");
+        this.#db.prepare("DELETE FROM position_snapshots WHERE account_id=? AND snapshot_date=?")
+          .run(accountId, snapshotDate);
+        this.#db.prepare("INSERT OR REPLACE INTO snapshot_dates VALUES (?, ?, ?)").run(accountId, snapshotDate, importId);
+        accepted.add(JSON.stringify([accountId, snapshotDate]));
+      }
+      const insertPos = this.#db.prepare(
         `INSERT INTO position_snapshots (
           snapshot_date, account_id, asset_category, conid, underlying_conid,
           symbol, underlying_symbol, quantity, cost_basis_money, cost_basis_price,
           mark_price, market_value, fifo_pnl_unrealized, put_call, strike, expiry,
           multiplier, currency, import_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(snapshot_date, account_id, conid) DO UPDATE SET
-          asset_category = excluded.asset_category,
-          underlying_conid = excluded.underlying_conid,
-          symbol = excluded.symbol,
-          underlying_symbol = excluded.underlying_symbol,
-          quantity = excluded.quantity,
-          cost_basis_money = excluded.cost_basis_money,
-          cost_basis_price = excluded.cost_basis_price,
-          mark_price = excluded.mark_price,
-          market_value = excluded.market_value,
-          fifo_pnl_unrealized = excluded.fifo_pnl_unrealized,
-          put_call = excluded.put_call,
-          strike = excluded.strike,
-          expiry = excluded.expiry,
-          multiplier = excluded.multiplier,
-          currency = excluded.currency,
-          import_id = excluded.import_id`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
-
       let positionsUpserted = 0;
       for (const p of report.positions) {
-        upsertPos.run(
+        if (!accepted.has(JSON.stringify([p.accountId, p.snapshotDate]))) continue;
+        insertPos.run(
           p.snapshotDate,
           p.accountId,
           p.assetCategory,
@@ -425,7 +514,7 @@ export class SQLiteRepository implements AnalysisRepository {
       }
 
       const insertTrade = this.#db.prepare(
-        `INSERT OR IGNORE INTO trades (
+        `INSERT INTO trades (
           trade_id, account_id, trade_date, settle_date, asset_category,
           conid, underlying_conid, symbol, underlying_symbol, buy_sell,
           open_close, quantity, trade_price, proceeds, ib_commission,
@@ -433,122 +522,57 @@ export class SQLiteRepository implements AnalysisRepository {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
 
-      const updateTrade = this.#db.prepare(
-        `UPDATE trades SET account_id = ?, trade_date = ?, settle_date = ?, quantity = ?,
-           trade_price = ?, proceeds = ?, ib_commission = ?, fifo_pnl_realized = ?, notes = ?,
-           import_id = ? WHERE trade_id = ?`,
-      );
+      const removeTrade = this.#db.prepare("DELETE FROM trades WHERE trade_id = ?");
       const getTrade = this.#db.prepare("SELECT * FROM trades WHERE trade_id = ?");
       let tradesInserted = 0;
       let tradesSkipped = 0;
       let tradesUpdated = 0;
       for (const t of report.trades) {
-        if (overwrite !== false) {
-          const row = getTrade.get(this.#key(t.accountId, t.tradeId)) as RawRow | undefined;
-          if (row) {
-            const fields = diffFields(row, {
-              account_id: t.accountId,
-              trade_date: t.tradeDate,
-              quantity: t.quantity,
-              trade_price: t.tradePrice,
-              proceeds: t.proceeds,
-              ib_commission: t.ibCommission,
-              fifo_pnl_realized: t.fifoPnlRealized,
-              notes: t.notes,
-            });
-            if (fields.length > 0) {
-              if (overwrite === null) throw new Error("Unknown historical overwrite decision");
-              updateTrade.run(
-                t.accountId, t.tradeDate, t.settleDate, t.quantity, t.tradePrice, t.proceeds,
-                t.ibCommission, t.fifoPnlRealized, t.notes, importId, this.#key(t.accountId, t.tradeId),
-              );
-              tradesUpdated += 1;
-            } else {
-              tradesSkipped += 1;
-            }
+        const key = this.#key(t.accountId, t.tradeId);
+        const row = getTrade.get(key) as RawRow | undefined;
+        const fields = tradeFields(t);
+        if (row) {
+          if (overwrite === false || !diffFields(row, fields).length) {
+            tradesSkipped++;
             continue;
           }
+          if (overwrite === null) throw new Error("Unknown historical overwrite decision");
+          removeTrade.run(key);
+          tradesUpdated++;
+        } else {
+          tradesInserted++;
         }
-        const res = insertTrade.run(
-          this.#key(t.accountId, t.tradeId),
-          t.accountId,
-          t.tradeDate,
-          t.settleDate,
-          t.assetCategory,
-          t.conid,
-          t.underlyingConid,
-          t.symbol,
-          t.underlyingSymbol,
-          t.buySell,
-          t.openClose,
-          t.quantity,
-          t.tradePrice,
-          t.proceeds,
-          t.ibCommission,
-          t.fifoPnlRealized,
-          t.notes,
-          t.transactionType,
-          t.currency,
-          importId,
-        );
-        if (Number(res.changes) === 1) tradesInserted += 1;
-        else tradesSkipped += 1;
+        insertTrade.run(key, ...Object.values(fields), importId);
       }
 
       const insertCash = this.#db.prepare(
-        `INSERT OR IGNORE INTO cash_transactions (
+        `INSERT INTO cash_transactions (
           transaction_id, account_id, report_date, tx_type, conid,
           underlying_conid, symbol, amount, currency, description, import_id
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
 
-      const updateCash = this.#db.prepare(
-        `UPDATE cash_transactions SET account_id = ?, report_date = ?, tx_type = ?, amount = ?,
-           description = ?, import_id = ? WHERE transaction_id = ?`,
-      );
+      const removeCash = this.#db.prepare("DELETE FROM cash_transactions WHERE transaction_id = ?");
       const getCash = this.#db.prepare("SELECT * FROM cash_transactions WHERE transaction_id = ?");
       let cashTxInserted = 0;
       let cashTxSkipped = 0;
       let cashTxUpdated = 0;
       for (const tx of report.cashTransactions) {
-        if (overwrite !== false) {
-          const row = getCash.get(this.#key(tx.accountId, tx.transactionId)) as RawRow | undefined;
-          if (row) {
-            const fields = diffFields(row, {
-              account_id: tx.accountId,
-              report_date: tx.reportDate,
-              tx_type: tx.txType,
-              amount: tx.amount,
-              description: tx.description,
-            });
-            if (fields.length > 0) {
-              if (overwrite === null) throw new Error("Unknown historical overwrite decision");
-              updateCash.run(
-                tx.accountId, tx.reportDate, tx.txType, tx.amount, tx.description, importId,
-                this.#key(tx.accountId, tx.transactionId),
-              );
-              cashTxUpdated += 1;
-            } else {
-              cashTxSkipped += 1;
-            }
+        const key = this.#key(tx.accountId, tx.transactionId);
+        const row = getCash.get(key) as RawRow | undefined;
+        const fields = cashFields(tx);
+        if (row) {
+          if (overwrite === false || !diffFields(row, fields).length) {
+            cashTxSkipped++;
             continue;
           }
+          if (overwrite === null) throw new Error("Unknown historical overwrite decision");
+          removeCash.run(key);
+          cashTxUpdated++;
+        } else {
+          cashTxInserted++;
         }
-        const res = insertCash.run(
-          this.#key(tx.accountId, tx.transactionId),
-          tx.accountId,
-          tx.reportDate,
-          tx.txType,
-          tx.conid,
-          tx.underlyingConid,
-          tx.symbol,
-          tx.amount,
-          tx.currency,
-          tx.description,
-          importId,
-        );
-        if (Number(res.changes) === 1) cashTxInserted += 1;
-        else cashTxSkipped += 1;
+        insertCash.run(key, ...Object.values(fields), importId);
       }
 
       return { positionsUpserted, tradesInserted, tradesSkipped, cashTxInserted, cashTxSkipped,
@@ -564,49 +588,73 @@ export class SQLiteRepository implements AnalysisRepository {
     return report;
   }
 
-  // Rebuild affected business keys only. Overwrites can change the owning
-  // import ID while retaining other fields from the original transaction.
+  // Rebuild in confirmation order. A removed snapshot can restore contracts
+  // absent from the replacement, so replaying just the removed keys is unsafe.
+  #replay(imports: ImportRecord[]) {
+    // Older releases applied same-day positions unconditionally. Their
+    // import_overwrite setting only described trades and cash.
+    for (const row of this.#db.prepare(`SELECT import_id FROM raw_xml_imports
+      WHERE import_id NOT IN (SELECT import_id FROM report_state)`).all()) {
+      this.setSetting(`legacy_snapshot:${row.import_id}`, "1");
+    }
+    this.#db.exec(`DELETE FROM snapshot_dates; DELETE FROM position_snapshots;
+      DELETE FROM trades; DELETE FROM cash_transactions; DELETE FROM report_state;`);
+    for (const item of imports.reverse()) {
+      const saved = this.getSetting(`import_overwrite:${item.importId}`);
+      this.#applyReport(this.#readArchive(item), item.importId, saved === "1" ? true : saved === "0" ? false : null);
+    }
+  }
+
+  // Keep the working database and its archives untouched during a rehearsal.
+  rebuildCopy(): string {
+    if (!this.#archiveDir) throw new Error("Missing archive directory");
+    const dir = fs.mkdtempSync(path.join(path.dirname(this.#archiveDir), "review-"));
+    const db = path.join(dir, "ibkr.db");
+    const archive = path.join(dir, "raw_xml");
+    this.#db.prepare("VACUUM INTO ?").run(db);
+    const copy = new SQLiteRepository(db, archive, this.#accounts);
+    try {
+      for (const item of copy.listImports()) {
+        if (!item.filePath) throw new Error("Missing archive");
+        const name = path.basename(item.filePath);
+        const input = path.join(this.#archiveDir, name);
+        if (!fs.lstatSync(input).isFile()) throw new Error("Invalid archive");
+        const target = path.join(archive, name);
+        fs.copyFileSync(input, target, fs.constants.COPYFILE_EXCL);
+        copy.#db.prepare("UPDATE raw_xml_imports SET file_path=? WHERE import_id=?").run(target, item.importId);
+      }
+      copy.rebuildFromArchives();
+      return path.basename(dir);
+    } finally {
+      copy.close();
+    }
+  }
+
+  rebuildFromArchives(): void {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      this.#replay(this.listImports());
+      this.#db.exec("COMMIT");
+    } catch (err) {
+      this.#db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
   deleteImport(importId: number, sha256: string): boolean {
     this.#db.exec("BEGIN IMMEDIATE");
     try {
+      if (this.#legacy()) throw new Error("旧库区段状态待核");
       const imports = this.listImports();
       const target = imports.find(i => i.importId === importId && i.sha256 === sha256);
       if (!target) {
         this.#db.exec("ROLLBACK");
         return false;
       }
-      const removed = this.#readArchive(target);
-      const positions = new Set(this.#db.prepare(
-        "DELETE FROM position_snapshots WHERE import_id = ? RETURNING snapshot_date, account_id, conid",
-      ).all(importId).map(r => JSON.stringify([r.snapshot_date, r.account_id, r.conid])));
-      const trades = new Set(removed.trades.map(t => this.#key(t.accountId, t.tradeId)));
-      const cash = new Set(removed.cashTransactions.map(t => this.#key(t.accountId, t.transactionId)));
-      const removeTrade = this.#db.prepare("DELETE FROM trades WHERE trade_id = ? RETURNING import_id");
-      const removeCash = this.#db.prepare("DELETE FROM cash_transactions WHERE transaction_id = ? RETURNING import_id");
-      const retainedTrades = new Set<string>();
-      const retainedCash = new Set<string>();
-      for (const key of trades) {
-        if (removeTrade.get(key)?.import_id !== importId) retainedTrades.add(key);
-      }
-      for (const key of cash) {
-        if (removeCash.get(key)?.import_id !== importId) retainedCash.add(key);
-      }
-
-      for (const item of imports.reverse()) {
-        if (item.importId === importId || !(positions.size || trades.size || cash.size)) continue;
-        const report = this.#readArchive(item);
-        for (const t of report.trades) retainedTrades.delete(this.#key(t.accountId, t.tradeId));
-        for (const t of report.cashTransactions) retainedCash.delete(this.#key(t.accountId, t.transactionId));
-        const saved = this.getSetting(`import_overwrite:${item.importId}`);
-        this.#applyReport({
-          ...report,
-          positions: report.positions.filter(p => positions.has(JSON.stringify([p.snapshotDate, p.accountId, p.conid]))),
-          trades: report.trades.filter(t => trades.has(this.#key(t.accountId, t.tradeId))),
-          cashTransactions: report.cashTransactions.filter(t => cash.has(this.#key(t.accountId, t.transactionId))),
-        }, item.importId, saved === "1" ? true : saved === "0" ? false : null);
-      }
-      if (retainedTrades.size || retainedCash.size) throw new Error("Missing surviving transaction");
-      this.#db.prepare("DELETE FROM app_settings WHERE key = ?").run(`import_overwrite:${importId}`);
+      this.#readArchive(target);
+      this.#replay(imports.filter(item => item !== target));
+      this.#db.prepare("DELETE FROM app_settings WHERE key IN (?, ?)").run(
+        `import_overwrite:${importId}`, `legacy_snapshot:${importId}`);
       this.#db.prepare("DELETE FROM raw_xml_imports WHERE import_id = ?").run(importId);
       this.#db.exec("COMMIT");
       return true;
@@ -619,7 +667,33 @@ export class SQLiteRepository implements AnalysisRepository {
   readActivity(sinceDate?: string, includePositions = true): ActivitySnapshot {
     this.#db.exec("BEGIN");
     try {
+      const dates = includePositions ? this.#latestDates() : new Map<string, string>();
+      const issues = new Set<string>();
+      let unavailable = includePositions && this.#legacy();
+      if (unavailable) issues.add("旧库区段状态待核，请先用 rebuild-copy 重建副本");
+      const current = this.#db.prepare("SELECT import_id FROM snapshot_dates WHERE account_id=? AND snapshot_date=?");
+      for (const row of includePositions ? this.#db.prepare("SELECT * FROM report_state ORDER BY import_id").all() : []) {
+        const sections: ParsedFlexReport["sections"] = JSON.parse(String(row.sections));
+        for (const section of sections) {
+          if (section.section === "OpenPositions" && section.status === "missing" && !dates.has(section.accountId)) {
+            unavailable = true;
+            issues.add(section.accountId + " · 尚无有效持仓快照");
+          }
+          if (section.status !== "invalid") continue;
+          if (section.section === "OpenPositions") {
+            const date = dates.get(section.accountId);
+            if (!date) unavailable = true;
+            if (date && section.to && (date > section.to ||
+                (date === section.to && Number(current.get(section.accountId, date)?.import_id) > Number(row.import_id)))) continue;
+          }
+          const warnings: ParsedFlexReport["warnings"] = JSON.parse(String(row.warnings));
+          const reasons = warnings.filter(w => w.accountId === section.accountId && w.section === section.section)
+            .map(w => [w.symbol, w.reason].filter(Boolean).join(" "));
+          issues.add([section.accountId, section.to, section.section, ...reasons].join(" · "));
+        }
+      }
       const snapshot = {
+        ...(dates.size || issues.size ? { integrity: { unavailable, snapshotDates: Object.fromEntries(dates), issues: [...issues] } } : {}),
         positions: includePositions ? this.getLatestPositions() : [],
         trades: this.listTrades(sinceDate),
         cash: this.listCashTransactions(sinceDate),
@@ -633,20 +707,25 @@ export class SQLiteRepository implements AnalysisRepository {
   }
 
   getLatestPositions(): PositionSnapshot[] {
+    return this.#positions();
+  }
+
+  #positions(account?: string, date?: string): PositionSnapshot[] {
     const rows = this.#db
       .prepare(
+        account ? "SELECT * FROM position_snapshots WHERE account_id=? AND snapshot_date=?" :
         `SELECT p.*
          FROM position_snapshots p
          INNER JOIN (
            SELECT account_id, MAX(snapshot_date) AS max_date
-           FROM position_snapshots
+           FROM snapshot_dates
            GROUP BY account_id
          ) latest
            ON p.account_id = latest.account_id
           AND p.snapshot_date = latest.max_date
          ORDER BY p.underlying_symbol, p.asset_category, p.account_id, p.conid`,
       )
-      .all() as RawRow[];
+      .all(...(account && date ? [account, date] : [])) as RawRow[];
 
     return rows.map((row) => ({
       snapshotDate: String(row.snapshot_date),
