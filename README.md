@@ -21,22 +21,49 @@ Family Fund 独立孵化的投资分析子项目。参见[集成计划](docs/INT
 
 启动器会自动完成以下步骤：
 1. 校验 Node.js >= 24
-2. 首次运行时自动执行 `npm install`
-3. 缺少 `web/dist/index.html` 时自动执行 `npm run build:web`
-4. 首次运行时若 `data/ibkr.db` 不存在且 `data/*.xml` 存在，自动执行 `node server/src/cli.ts import data/*.xml`
+2. 首次运行或缺少 saxes 时执行 `npm install`
+3. 启动前执行 `npm run build:web`
+4. 仅独立模式首次运行且数据库不存在时，自动导入数据目录下的 XML
 5. 自动打开本地浏览器并启动 `node server/src/index.ts`
+
+## 多账本与子账户映射
+
+默认沿用独立库。要启用多账本，在本机数据目录创建 `ledgers.json`（默认路径为 `data/ledgers.json`），重启服务后在网页选择账本。以下用占位符示意，使用时将 ACCOUNT1 和 ACCOUNT2 替换为报表上的账户号。
+
+```json
+[
+  { "ledgerId": "family", "name": "家庭账本", "accountIds": ["ACCOUNT1"] },
+  { "ledgerId": "personal", "name": "个人账本", "accountIds": ["ACCOUNT2"] }
+]
+```
+
+同一账本可在 `accountIds` 中填写多个报表账户号。每个账户只归属一个账本。不同用途的 Query 可以覆盖同一账户。多账户报表请选择按账户分列（Account-by-Account Bundle）。任何越界账户都会导致整份报表被拒绝，缺少预期账户时预览会提示数据不完整。
+
+- `ledgerId` 是稳定标识，可修改显示名称。首次打开后锁定账户集合，变更归属需单独迁移。请保留配置文件，已有具名目录却缺少配置时服务会拒绝启动。
+- 每个账本在 `ledgers/` 下有独立的 SQLite、XML 归档和凭证文件。首次切到账本后在页面按用途配置查询。切换会清空当前页面的预览。旧独立库、历史 XML 和根目录凭证不会自动迁入。
+- 本机操作者可访问所有配置的账本。页面会话用于隔离操作，尚未接入 Family Fund 用户权限。
+- 命令行需显式指定账本，例如 `IBKR_LEDGER_ID=family node server/src/cli.ts summary`。导入示例为 `IBKR_LEDGER_ID=family node server/src/cli.ts import report.xml`。多文件导入在写入前先核对整批账户。
 
 ## IBKR Flex Query 配置与增量同步
 
-### 必需勾选节点与字段（勾选需要合并的所有子账号）
+### 按用途保存查询
+
+每个账本可以分别保存一组持仓分析凭证和一组净值（NAV）凭证。两种查询可覆盖相同的子账户，也可填写同一个 Token。保存后输入框清空，页面仅显示是否已配置。更新其中一组时，另一组保持原值。
+
+- **持仓分析**使用原有的 `IBKR_FLEX_TOKEN` 和 `IBKR_FLEX_QUERY_ID`。点击「同步持仓分析」才会拉取报表并预览。
+- **净值 NAV** 使用 `IBKR_NAV_FLEX_TOKEN` 和 `IBKR_NAV_FLEX_QUERY_ID`。当前只在本地保存配置。Family Fund 仍负责净值同步，两边没有自动传递凭证。
+
+具名账本只读取自己的凭证文件。独立模式继续使用项目根目录的 `.env`。仅配置 NAV 时，持仓同步按钮不可用。
+
+### 持仓分析必需勾选节点与字段（勾选需要合并的所有子账号）
 
 - **Open Positions**：`conid`、`underlyingConid`、`symbol`、`assetCategory`、`position`、`costBasisMoney`、`costBasisPrice`、`markPrice`、`currency`
 - **Trades**：`tradeID`、`tradeDate`、`assetCategory`、`conid`、`underlyingConid`、`buySell`、`quantity`、`tradePrice`、`ibCommission`、`fifoPnlRealized`、`notes`、`currency`
 - **Cash Transactions**：`transactionID`、`reportDate`、`type`、`conid`、`underlyingConid`、`symbol`、`amount`、`currency`、`description`
 
-当前独立版一个数据目录只用于一个账本，可包含该账本的多个子账户。更换 Query ID 不会切换账本。请勿混入其他账本的报表。
+更换 Query ID 不会切换账本。未启用多账本时，请勿在同一数据目录混入不同账本的报表。
 
-### 日常同步建议
+### 独立模式日常同步建议
 
 1. 在本地仓库根目录复制 `.env.example` 为 `.env`，填入 `IBKR_FLEX_TOKEN`、`IBKR_FLEX_QUERY_ID`（严禁提交到 git）。
 2. **时间范围建议设为最近 30 天（或年初至今 YTD）**，而非“仅昨天”。SQLite 仓储层按唯一主键做幂等去重，重叠拉取不会重复入账，还能顺手捕获股息/预扣税冲销和 T+1 费用微调。

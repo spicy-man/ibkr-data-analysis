@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 export interface AppConfig {
+  readonly navToken: string;
+  readonly navQueryId: string;
   readonly flexToken: string;
   readonly flexQueryId: string;
   readonly dataDir: string;
@@ -21,7 +23,14 @@ export function isValidIsoDate(value: string): boolean {
 }
 
 export function loadDotEnv(envPath: string): void {
-  if (!fs.existsSync(envPath)) return;
+  for (const [key, value] of Object.entries(readEnvFile(envPath))) {
+    if (process.env[key] === undefined) process.env[key] = value;
+  }
+}
+
+export function readEnvFile(envPath: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = Object.create(null);
+  if (!fs.existsSync(envPath)) return env;
   const lines = fs.readFileSync(envPath, "utf8").split(/\r?\n/);
   for (const rawLine of lines) {
     const line = rawLine.trim();
@@ -36,10 +45,11 @@ export function loadDotEnv(envPath: string): void {
     ) {
       value = value.slice(1, -1);
     }
-    if (key && process.env[key] === undefined) {
-      process.env[key] = value;
+    if (key && env[key] === undefined) {
+      env[key] = value;
     }
   }
+  return env;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -63,13 +73,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   const dataDir = path.resolve((env.IBKR_DATA_DIR ?? "./data").trim());
   return {
-    flexToken: (env.IBKR_FLEX_TOKEN ?? "").trim(),
-    flexQueryId: (env.IBKR_FLEX_QUERY_ID ?? "").trim(),
+    ...readFlexConfig(env),
     dataDir,
     dbPath: path.join(dataDir, "ibkr.db"),
     archiveDir: path.join(dataDir, "raw_xml"),
     defaultCutoffDate: cutoffRaw || null,
     host: "127.0.0.1",
     port,
+  };
+}
+
+export function readFlexConfig(env: NodeJS.ProcessEnv) {
+  return {
+    flexToken: (env.IBKR_FLEX_TOKEN ?? "").trim(),
+    flexQueryId: (env.IBKR_FLEX_QUERY_ID ?? "").trim(),
+    navToken: (env.IBKR_NAV_FLEX_TOKEN ?? "").trim(),
+    navQueryId: (env.IBKR_NAV_FLEX_QUERY_ID ?? "").trim(),
   };
 }

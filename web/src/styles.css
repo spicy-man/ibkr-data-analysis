@@ -336,3 +336,23 @@ tbody tr.clickable:hover {
 .cal-new { background: #d1fae5; color: var(--pos); font-weight: 600; }
 .cal-changed { background: #fed7aa; color: var(--warn-ink); font-weight: 600; }
 .cal-count { position: absolute; top: -4px; right: -2px; background: var(--ink); color: #fff; border-radius: 8px; font-size: 9px; padding: 0 4px; }
+
+.flex-queries {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.flex-queries .control-group { flex-wrap: wrap; }
+.flex-queries .subtitle { grid-column: 1 / -1; }
+.query-caption { min-width: 84px; }
+.query-caption span { display: block; font-size: 12px; }
+.flex-queries input {
+  flex: 1 1 106px;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--border);
+  padding: 8px;
+  border-radius: 6px;
+}

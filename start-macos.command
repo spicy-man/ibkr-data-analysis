@@ -18,20 +18,13 @@ if [ "$NODE_MAJOR" -lt 24 ]; then
   exit 1
 fi
 
-if [ ! -d "node_modules" ]; then
+if [ ! -d "node_modules/saxes" ]; then
   echo "首次运行，正在安装本地依赖 (npm install)..."
   npm install
 fi
 
-if [ ! -f "web/dist/index.html" ]; then
-  echo "正在构建本地 Web 仪表盘 (npm run build:web)..."
-  npm run build:web
-fi
-
-if [ ! -f "data/ibkr.db" ] && compgen -G "data/*.xml" > /dev/null; then
-  echo "检测到 data/ 目录下有历史 XML，正在首次幂等导入..."
-  node server/src/cli.ts import data/*.xml
-fi
+npm run build:web
+node server/src/cli.ts bootstrap
 
 HOST="${IBKR_HOST:-127.0.0.1}"
 PORT="${IBKR_PORT:-8000}"

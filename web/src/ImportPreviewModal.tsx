@@ -73,6 +73,8 @@ function PreviewBody({ item, remaining }: { item: PendingImportPreview; remainin
           报表区间 {p.statementFrom ?? "--"} ~ {p.statementTo ?? "--"} · 账号 {p.accountIds.join(", ")} · 以下为预览，确认前不会写入数据库
         </p>
 
+        {p.warnings.filter(w => w.section === "FlexStatement").map(w =>
+          <div role="alert" className="banner banner-info" key={w.accountId}>{w.reason} · {w.accountId}</div>)}
         {p.alreadyImported && <div className="banner banner-info">这份报文（SHA-256 相同）已经导入过，确认也不会产生变化。</div>}
         {nothingNew && !p.alreadyImported && <div className="banner banner-info">没有新增数据，内容与本地一致。</div>}
 
@@ -111,8 +113,8 @@ function PreviewBody({ item, remaining }: { item: PendingImportPreview; remainin
             <strong>已有记录的内容与本地不一致（IBKR 可能更正了历史数据）</strong>
             <ul>
               {p.changedRecords.slice(0, 20).map((r) => (
-                <li key={`${r.kind}-${r.id}`}>
-                  {r.date} {r.symbol} [{r.kind === "trade" ? "成交" : "现金"} {r.id}]：
+                <li key={JSON.stringify([r.accountId, r.kind, r.id])}>
+                  {r.date} {r.accountId} {r.symbol} [{r.kind === "trade" ? "成交" : "现金"} {r.id}]：
                   {r.fields.map((f) => `${f.field} ${f.oldValue} → ${f.newValue}`).join("；")}
                 </li>
               ))}

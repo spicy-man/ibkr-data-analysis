@@ -112,3 +112,38 @@ test("重置冷却失败时恢复原凭证", async () => {
   assert.equal(ctx.config.flexToken, "t");
   assert.equal(fs.readFileSync(envPath, "utf8"), before);
 });
+
+test("净值和分析配置独立持久化，净值保存不重置冷却，持仓同步只使用分析凭证", async t => {
+  const { loadConfig, readEnvFile } = await import("../src/config.ts");
+  const { handlePreviewFlexSync, handleSyncFlex } = await import("../src/api/handlers.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flex-purpose-"));
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  const file = path.join(dir, ".env");
+  const ctx = makeCtx(file);
+  const calls: URL[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    calls.push(new URL(url));
+    return new Response("", { status: 503 });
+  });
+  const nav = { purpose: "nav", token: "testNav", queryId: "321" };
+  assert.equal((await handleSaveFlexCredentials(ctx, nav)).status, 200);
+  for (const sync of [handlePreviewFlexSync, handleSyncFlex]) assert.equal((await sync(ctx)).status, 502);
+  assert.equal(calls.length, 0);
+  assert.equal((await handleSaveFlexCredentials(ctx, { purpose: "analysis", token: "testAnalysis", queryId: "654" })).status, 200);
+  const until = new Date(Date.now() + 600000).toISOString();
+  ctx.repo.getSetting = () => until;
+  ctx.repo.setSetting = () => assert.fail("NAV must not reset the analysis cooldown");
+  assert.equal((await handleSaveFlexCredentials(ctx, { ...nav, queryId: "987" })).status, 200);
+  assert.equal((await handlePreviewFlexSync(ctx)).status, 429);
+  assert.equal((await handleSaveFlexCredentials(ctx, { ...nav, purpose: "invalid" })).status, 400);
+  ctx.config = loadConfig(readEnvFile(file));
+  assert.equal(ctx.config.navQueryId, "987");
+  assert.equal(ctx.config.navToken, "testNav");
+  ctx.repo.getSetting = () => null;
+  for (const sync of [handlePreviewFlexSync, handleSyncFlex]) assert.equal((await sync(ctx)).status, 502);
+  assert.equal(calls.length, 2);
+  for (const url of calls) {
+    assert.equal(url.searchParams.get("t"), "testAnalysis");
+    assert.equal(url.searchParams.get("q"), "654");
+  }
+});

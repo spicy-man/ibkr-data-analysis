@@ -1,3 +1,4 @@
+import { SaxesParser } from "saxes";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import type {
@@ -15,36 +16,11 @@ const SUPPORTED_ASSET_CATEGORIES = new Set<string>(["STK", "OPT"]);
 const ALLOWED_TRADE_LEVELS = new Set<string>(["", "EXECUTION"]);
 const ALLOWED_CASH_LEVELS = new Set<string>(["", "DETAIL"]);
 
-const ATTR_RE = /([A-Za-z_][A-Za-z0-9_:-]*)\s*=\s*"([^"]*)"/g;
-const XML_ENTITY_MAP: Readonly<Record<string, string>> = {
-  "&amp;": "&",
-  "&lt;": "<",
-  "&gt;": ">",
-  "&quot;": '"',
-  "&apos;": "'",
-};
-
 export class FlexParseError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "FlexParseError";
   }
-}
-
-function decodeXmlEntities(text: string): string {
-  return text.replace(/&(amp|lt|gt|quot|apos);/g, (entity) => XML_ENTITY_MAP[entity] ?? entity);
-}
-
-function parseAttributes(attrString: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
-  for (const match of attrString.matchAll(ATTR_RE)) {
-    const key = match[1];
-    const val = match[2];
-    if (key !== undefined && val !== undefined) {
-      attrs[key] = decodeXmlEntities(val);
-    }
-  }
-  return attrs;
 }
 
 function parseIsoDate(
@@ -120,16 +96,61 @@ function resolveUnderlying(
   };
 }
 
-function extractElements(xml: string, tagName: string): Record<string, string>[] {
-  const re = new RegExp(`<${tagName}\\b([^>]*?)\\/?>`, "g");
-  const rows: Record<string, string>[] = [];
-  for (const match of xml.matchAll(re)) {
-    rows.push(parseAttributes(match[1] ?? ""));
-  }
-  return rows;
+type Attributes = Record<string, string>;
+interface Statement {
+  hasAnalysis: boolean;
+  attrs: Attributes;
+  positions: Attributes[];
+  trades: Attributes[];
+  cash: Attributes[];
 }
 
-export function parseFlexXml(xmlInput: string | Buffer): ParsedFlexReport {
+// Validate the entire document before filtering by currency, level or asset type.
+function readStatements(xml: string, allowed?: readonly string[]) {
+  const parser = new SaxesParser();
+  let rootAttrs: Attributes = {};
+  const statements: Statement[] = [];
+  let current: Statement | undefined;
+  let depth = 0;
+  const invalid = () => { throw new FlexParseError("无效的 Flex XML 报表"); };
+  parser.on("error", invalid);
+  parser.on("doctype", invalid);
+  parser.on("opentag", ({ name, attributes }) => {
+    if (depth++ === 0) {
+      if (name !== "FlexQueryResponse") invalid();
+      rootAttrs = attributes;
+    }
+    if (name === "FlexStatement") {
+      if (current) invalid();
+      current = { hasAnalysis: false, attrs: attributes, positions: [], trades: [], cash: [] };
+      statements.push(current);
+    }
+    const id = attributes.accountId?.trim();
+    if (allowed && (id !== undefined || name === "FlexStatement")) {
+      if (!id || !allowed.includes(id) || (current && current.attrs.accountId?.trim() !== id)) {
+        throw new FlexParseError("报表账户不在当前账本范围内或与所属分户不符，已拒绝整份报表");
+      }
+    }
+    if (current && (name === "OpenPositions" || name === "Trades" || name === "CashTransactions")) {
+      current.hasAnalysis = true;
+    }
+    if (name === "OpenPosition" || name === "Trade" || name === "CashTransaction") {
+      if (!current) return invalid();
+      current.hasAnalysis = true;
+      if (name === "OpenPosition") current.positions.push(attributes);
+      else if (name === "Trade") current.trades.push(attributes);
+      else current.cash.push(attributes);
+    }
+  });
+  parser.on("closetag", ({ name }) => {
+    depth--;
+    if (name === "FlexStatement") current = undefined;
+  });
+  parser.write(xml).close();
+  return { rootAttrs, statements };
+}
+
+export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly string[], mode: "import" | "replay" = "import"): ParsedFlexReport {
   const buffer = typeof xmlInput === "string" ? Buffer.from(xmlInput, "utf8") : xmlInput;
   if (buffer.length === 0) {
     throw new FlexParseError("Empty XML payload");
@@ -141,16 +162,10 @@ export function parseFlexXml(xmlInput: string | Buffer): ParsedFlexReport {
 
   const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
 
-  const rootMatch = /<FlexQueryResponse\b([^>]*)>/.exec(xml);
-  if (!rootMatch || !xml.includes("</FlexQueryResponse>")) {
-    throw new FlexParseError("Expected valid <FlexQueryResponse>...</FlexQueryResponse> root");
-  }
-  const rootAttrs = parseAttributes(rootMatch[1] ?? "");
+  const { rootAttrs, statements } = readStatements(xml, allowed);
   const queryName = (rootAttrs.queryName ?? "").trim();
   const generatedAt = (rootAttrs.whenGenerated ?? "").trim();
 
-  const stmtRe = /<FlexStatement\b([^>]*)>([\s\S]*?)<\/FlexStatement>/g;
-  const statements = [...xml.matchAll(stmtRe)];
   if (statements.length === 0) {
     throw new FlexParseError("No <FlexStatement> nodes found in FlexQueryResponse");
   }
@@ -164,9 +179,11 @@ export function parseFlexXml(xmlInput: string | Buffer): ParsedFlexReport {
   const cashTransactions: CashTransactionRecord[] = [];
   const warnings: ParsedWarning[] = [];
 
-  for (const stmtMatch of statements) {
-    const stmtAttrs = parseAttributes(stmtMatch[1] ?? "");
-    const stmtBody = stmtMatch[2] ?? "";
+  for (const statement of statements) {
+    if (mode === "import" && !statement.hasAnalysis) {
+      throw new FlexParseError("分户报表缺少持仓、交易或现金区段，请选择持仓分析查询");
+    }
+    const stmtAttrs = statement.attrs;
     const accountId = (stmtAttrs.accountId ?? "").trim();
     if (!accountId) {
       throw new FlexParseError("<FlexStatement> is missing required 'accountId'");
@@ -181,7 +198,7 @@ export function parseFlexXml(xmlInput: string | Buffer): ParsedFlexReport {
     if (stmtFrom) fromDates.push(stmtFrom);
     if (stmtTo) toDates.push(stmtTo);
 
-    for (const attrs of extractElements(stmtBody, "OpenPosition")) {
+    for (const attrs of statement.positions) {
       const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();
       if (level && level !== "SUMMARY") continue;
 
@@ -259,7 +276,7 @@ export function parseFlexXml(xmlInput: string | Buffer): ParsedFlexReport {
       });
     }
 
-    for (const attrs of extractElements(stmtBody, "Trade")) {
+    for (const attrs of statement.trades) {
       const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();
       if (!ALLOWED_TRADE_LEVELS.has(level)) continue;
 
@@ -362,7 +379,7 @@ export function parseFlexXml(xmlInput: string | Buffer): ParsedFlexReport {
       });
     }
 
-    for (const attrs of extractElements(stmtBody, "CashTransaction")) {
+    for (const attrs of statement.cash) {
       const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();
       if (!ALLOWED_CASH_LEVELS.has(level)) continue;
 
@@ -421,6 +438,13 @@ export function parseFlexXml(xmlInput: string | Buffer): ParsedFlexReport {
 
   fromDates.sort();
   toDates.sort();
+
+  for (const accountId of allowed ?? []) {
+    if (!accountIdSet.has(accountId)) {
+      warnings.push({ accountId, section: "FlexStatement", reason: "本次报表缺少预期子账户，数据不完整",
+        symbol: null, currency: null, rawId: null });
+    }
+  }
 
   return {
     sha256,

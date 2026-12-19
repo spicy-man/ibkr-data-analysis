@@ -1,17 +1,15 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createExpressApp } from "./api/expressApp.ts";
+import { createLocalApp } from "./api/localApp.ts";
 import { loadConfig, loadDotEnv } from "./config.ts";
-import { openLocalRepository } from "./db/local.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
 
 loadDotEnv(path.join(repoRoot, ".env"));
 const config = loadConfig();
-const repo = openLocalRepository(config, { kind: "standalone" });
 const webDistDir = path.join(repoRoot, "web", "dist");
-const app = createExpressApp({ repo, config, envPath: path.join(repoRoot, ".env") }, webDistDir);
+const { app, close } = createLocalApp(config, path.join(repoRoot, ".env"), webDistDir);
 
 const server = app.listen(config.port, config.host, () => {
   console.log(`IBKR tracker server listening on http://${config.host}:${config.port}`);
@@ -19,7 +17,7 @@ const server = app.listen(config.port, config.host, () => {
 
 function shutdown(): void {
   server.close(() => {
-    repo.close();
+    close();
     process.exit(0);
   });
 }

@@ -1,3 +1,4 @@
+import type { LocalLedger } from "../../shared/src/types";
 import { DilutionPanel } from "./DilutionPanel";
 import { useState, useRef, useSyncExternalStore } from "react";
 import type { MergedPositionRow } from "../../shared/src/types";
@@ -100,7 +101,11 @@ function PositionTable({
   );
 }
 
-export function App() {
+export function App({ ledgers, selected, selectLedger }: {
+  ledgers: LocalLedger[];
+  selected?: LocalLedger;
+  selectLedger: (id: string) => void;
+}) {
   const state = useSyncExternalStore(dashboardStore.subscribe, dashboardStore.getSnapshot);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const portfolio = state.portfolio;
@@ -120,9 +125,14 @@ export function App() {
     <div className="app-shell">
       <header className="topbar">
         <div>
+          {selected && <label>当前账本 <select value={selected.ledgerId}
+            disabled={!!state.savingPurpose || state.syncing || state.importing || state.confirming || state.deleting || state.loading}
+            onChange={event => selectLedger(event.target.value)}>
+            {ledgers.map(item => <option key={item.ledgerId} value={item.ledgerId}>{item.name}</option>)}
+          </select></label>}
           <h1>IBKR 持仓与真实摊薄成本分析器</h1>
           <p className="subtitle">
-            双子账号合并 · USD 美股 · 本地数据存储
+            {selected ? selected.accountIds.join("、") : "本地独立账本"} · USD 美股 · 本地数据存储
             {portfolio?.asOfDate ? ` · 最新持仓快照：${portfolio.asOfDate}` : ""}
           </p>
         </div>
@@ -159,45 +169,48 @@ export function App() {
             {state.importing ? "导入中..." : "导入历史 XML"}
           </button>
 
-          <form
-            className="control-group"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const form = e.currentTarget;
-              const data = new FormData(form);
-              void dashboardStore
-                .saveFlexCredentials(String(data.get("token") ?? ""), String(data.get("queryId") ?? ""))
-                .then((ok) => {
-                  if (ok) form.reset();
-                });
-            }}
-          >
-            <input
-              name="token"
-              type="password"
-              placeholder={state.hasFlexCredentials ? "Flex Token（已配置，可重填更换）" : "Flex Token"}
-              required
-              autoComplete="off"
-            />
-            <input
-              name="queryId"
-              placeholder={state.hasFlexCredentials ? "Query ID（已配置，可重填更换）" : "Query ID"}
-              required
-              autoComplete="off"
-            />
-            <button className="btn" type="submit">保存凭证</button>
-          </form>
-
           <button
             className="btn btn-primary"
-            disabled={state.deleting || state.syncing || !state.hasFlexCredentials || coolingUntil !== null}
+            disabled={state.deleting || !!state.savingPurpose || state.syncing || !state.hasFlexCredentials || coolingUntil !== null}
             title={coolingUntil ? `IBKR 限流冷却中，${coolingUntil} 后可再试` : state.hasFlexCredentials ? "从 IBKR Flex 拉取最新报文并预览" : "请先填写 Flex 凭证"}
             onClick={() => {
               void dashboardStore.syncFlex();
             }}
           >
-            {state.syncing ? "正在请求报表，可能需要几分钟…" : coolingUntil ? `冷却中（${coolingUntil} 后）` : "同步 Flex API"}
+            {state.syncing ? "正在请求报表，可能需要几分钟…" : coolingUntil ? `冷却中（${coolingUntil} 后）` : "同步持仓分析"}
           </button>
+        </div>
+        <div className="flex-queries">
+          {(["analysis", "nav"] as const).map(purpose => {
+            const analysis = purpose === "analysis";
+            const label = analysis ? "持仓分析" : "净值 NAV";
+            const configured = analysis ? state.hasFlexCredentials : state.hasNavCredentials;
+            return (
+              <form key={purpose} aria-label={label} className="control-group" autoComplete="off"
+                onSubmit={async event => {
+                  event.preventDefault();
+                  const form = event.currentTarget;
+                  const data = new FormData(form);
+                  if (await dashboardStore.saveFlexCredentials(
+                    purpose, String(data.get("token") ?? ""), String(data.get("queryId") ?? ""),
+                  )) form.reset();
+                }}>
+                <div className="query-caption">
+                  <strong>{label}</strong>
+                  <span className="muted">{configured ? "已配置" : "未配置"}</span>
+                </div>
+                <input name="token" type="password" required placeholder="Flex Token"
+                  autoComplete="off" aria-label={label + " Flex Token"} />
+                <input name="queryId" type="password" inputMode="numeric" pattern="[0-9]+" required
+                  placeholder="Query ID" autoComplete="off" aria-label={label + " Query ID"} />
+                <button className="btn" type="submit"
+                  disabled={state.loading || !!state.savingPurpose || state.syncing}>
+                  {state.savingPurpose === purpose ? "保存中…" : configured ? "更新" : "保存"}
+                </button>
+              </form>
+            );
+          })}
+          <p className="subtitle">净值查询仅保存配置，净值同步由 Family Fund 执行。</p>
         </div>
       </header>
 
@@ -407,8 +420,8 @@ export function App() {
                     </thead>
                     <tbody>
                       {state.ledgerEvents.map((ev) => (
-                        <tr key={`${ev.source}-${ev.eventId}`}>
-                          <td className="left">{ev.eventDate}</td>
+                        <tr key={JSON.stringify([ev.accountId, ev.source, ev.eventId])}>
+                          <td className="left">{ev.eventDate}<div className="muted">{ev.accountId}</div></td>
                           <td className="left">{ev.category}</td>
                           <td className="left">
                             {ev.symbol} <span className="muted">{ev.description}</span>
