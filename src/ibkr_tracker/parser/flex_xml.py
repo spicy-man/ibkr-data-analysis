@@ -346,7 +346,11 @@ def _parse_trades(
             underlying_symbol_raw=elem.attrib.get("underlyingSymbol", "").strip(),
         )
 
-        trade_date = _parse_date(elem.attrib.get("tradeDate"), field_name="tradeDate", required=True)
+        trade_date = _parse_date(
+            elem.attrib.get("tradeDate"),
+            field_name="tradeDate",
+            required=True,
+        )
         assert trade_date is not None
         settle_date = _parse_date(
             elem.attrib.get("settleDateTarget") or elem.attrib.get("settleDate"),
