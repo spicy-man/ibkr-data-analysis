@@ -171,3 +171,43 @@ test("daily calendar rolls up descending and symbol ledger filters by underlying
   const ledger = buildSymbolLedger("4815747", report.trades, report.cashTransactions, "2025-02-01");
   assert.deepEqual(ledger.map((e) => e.eventId), ["100003", "200002", "200001", "100002"]);
 });
+
+test("7、7a 分户同号成交，部分和完全对冲保留方向", () => {
+  const r = parseFlexXmlFile(FIXTURE_XML);
+  const a = { ...r.positions[0]!, costBasisMoney: "10000" };
+  const b = { ...a, accountId: "U0000002", quantity: "50", costBasisMoney: "6000" };
+  const trade = { ...r.trades[0]!, fifoPnlRealized: "0" };
+  const trades = [trade, { ...trade, accountId: b.accountId, fifoPnlRealized: "500" }];
+  const merged = computePortfolioCostBasis([a,b], trades, []);
+  assert.equal(merged.openPositions[0]?.dilutedUnitCost, "103.33333333");
+  assert.equal(merged.openPositions[0]?.tradeCount, 2);
+  assert.equal(computePortfolioCostBasis([a,b], trades, [], "2025-01-16").openPositions[0]?.dilutedUnitCost, "106.66666667");
+  for (const quantity of ["-100", "-50"]) {
+    const result = computePortfolioCostBasis([a, { ...b, quantity, costBasisMoney: "-11000" }], [], []);
+    const row = result.openPositions[0]!;
+    assert.equal(row.direction, "MIXED");
+    assert.equal(row.grossQty, quantity === "-100" ? "200" : "150");
+    assert.equal(row.dilutedUnitCost, null);
+    assert.equal(result.accounts[1]?.openPositions[0]?.bookCostTotal, "-11000");
+    assert.equal(result.accounts[1]?.openPositions[0]?.dilutedUnitCost, null);
+  }
+});
+
+test("11、12b 股息按报告日含起点，同代码股票和期权按合约隔离", () => {
+  const r = parseFlexXmlFile(FIXTURE_XML);
+  const stock = { ...r.positions[0]!, costBasisMoney: "12000", underlyingConid: "wrong" };
+  const sale = { ...r.trades[0]!, fifoPnlRealized: "3000", tradeDate: "2025-03-09" };
+  const dividend = { ...r.cashTransactions[0]!, amount: "100" };
+  for (const [cutoff, expected] of [[null,"89"],["2025-03-10","119"],["2025-03-11","120"]] as const) {
+    const summary = computePortfolioCostBasis([stock, { ...stock, conid: "other" }, { ...stock, currency: "CAD" }],
+      [sale], [dividend], cutoff);
+    const row = summary.openPositions.find(p => p.underlyingConid === stock.conid)!;
+    assert.equal(row.bookCostTotal, "12000");
+    assert.equal(row.dilutedUnitCost, expected);
+    assert.equal(summary.openPositions.find(p => p.underlyingConid === "other")?.dilutedUnitCost, "120");
+  }
+  const option = r.positions.find(p => p.assetCategory === "OPT")!;
+  const result = computePortfolioCostBasis([option, { ...option, conid: "other" }], [], []);
+  assert.equal(result.closedOrOptionOnly[0]?.direction, "OPTIONS");
+  assert.equal(result.closedOrOptionOnly[0]?.openOptions.length, 2);
+});

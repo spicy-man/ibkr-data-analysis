@@ -126,7 +126,9 @@ test("撤销同日覆盖恢复原成交、现金及持仓，损坏归档时原�
     assert.equal(repo.listImports().length, 2);
     fs.writeFileSync(archived, xml);
     assert.ok(repo.deleteImport(second.importId, second.sha256));
-    assert.deepEqual(repo.readActivity(), original);
+    const restored = repo.readActivity();
+    assert.notEqual(restored.integrity!.version, original.integrity!.version);
+    assert.deepEqual(restored, { ...original, integrity: { ...original.integrity!, version: restored.integrity!.version } });
   });
 });
 
@@ -202,7 +204,9 @@ test("同日更正按分户整组替换，撤销恢复已删除期权", () => {
     const corrected = repo.importFlexXml(edited, "manual_file", { overwrite: true });
     assert.equal(repo.getLatestPositions().length, 2);
     repo.deleteImport(corrected.importId, corrected.sha256);
-    assert.deepEqual(repo.readActivity(), before);
+    const restored = repo.readActivity();
+    assert.notEqual(restored.integrity!.version, before.integrity!.version);
+    assert.deepEqual(restored, { ...before, integrity: { ...before.integrity!, version: restored.integrity!.version } });
   });
 });
 
@@ -329,5 +333,84 @@ test("现金按资产类别校验归属，不以非支持资产抵扣", () => {
     assert.equal(repo.previewFlexXml(xml.replace("FUT", "opt").replace('underlyingConid="4815747" transactionID', "transactionID")).cashTransactions.total, 0);
     repo.importFlexXml(xml.replace("FUT", "STK").replace('underlyingConid="4815747" transactionID', 'underlyingConid="1234567" transactionID'));
     assert.equal(repo.listCashTransactions()[0]?.underlyingConid, "4815747");
+  });
+});
+
+test("12a 现金区间并集包含明确空段，补齐和撤销可逆", () => {
+  withRepo(repo => {
+    repo.importFlexXml(stockOnly.replace("20250301", "20250404"));
+    repo.importFlexXml(stockOnly.replaceAll("20250405", "20250402").replace("20250301", "20250401"));
+    const gap = portfolio(repo);
+    assert.equal(gap.openPositions[0]?.bookCostTotal, "10000");
+    assert.equal(gap.openPositions[0]?.dilutedUnitCost, null);
+    assert.match(gap.integrity!.issues.join(), /CashTransactions.*2025-04-03/);
+    const bridge = stockOnly.replaceAll("20250405", "20250403").replace("20250301", "20250403")
+      .replace(/<OpenPositions>[\s\S]*?<\/OpenPositions>/, "");
+    repo.importFlexXml(bridge.replace("<CashTransactions/>", ""));
+    assert.equal(portfolio(repo).openPositions[0]?.dilutedUnitCost, null);
+    const item = repo.importFlexXml(bridge);
+    assert.equal(portfolio(repo).openPositions[0]?.dilutedUnitCost, "100");
+    repo.deleteImport(item.importId, item.sha256);
+    assert.equal(portfolio(repo).openPositions[0]?.dilutedUnitCost, null);
+    assert.equal(portfolio(repo, "2025-04-04").openPositions[0]?.dilutedUnitCost, "100");
+  });
+});
+
+test("12a 异日保留分户，完整共同日另算，快照之后的成交不抵扣", async () => {
+  const { summarizeActivity } = await import("../src/engine/costBasis.ts");
+  withRepo(repo => {
+    repo.importFlexXml(stockOnly);
+    const second = stockOnly.replaceAll("U0000001", "U0000002");
+    repo.importFlexXml(second.replaceAll("20250405", "20250407"));
+    const read = () => summarizeActivity(repo.readActivity(), null);
+    assert.equal(read().asOfDate, null);
+    assert.equal(read().totalBookCost, null);
+    assert.equal(read().common, undefined);
+    assert.deepEqual(read().accounts.map(a => a.asOfDate), ["2025-04-05", "2025-04-07"]);
+    repo.importFlexXml(second);
+    assert.equal(read().common?.asOfDate, "2025-04-05");
+    assert.equal(read().common?.openPositions[0]?.openQty, "200");
+    repo.importFlexXml(sale.replace("<OpenPositions/>", ""));
+    const late = read();
+    assert.equal(late.accounts[0]?.openPositions[0]?.dilutedUnitCost, null);
+    assert.equal(late.accounts[0]?.totalStockRealizedPnl, "0");
+    assert.match(late.integrity!.issues.join(), /晚于快照/);
+    assert.equal(late.common?.openPositions[0]?.dilutedUnitCost, "100");
+  });
+});
+
+test("未指定起点时分户按本户期间，合并须有相同区间", () => {
+  withRepo(repo => {
+    repo.importFlexXml(stockOnly);
+    repo.importFlexXml(stockOnly.replaceAll("U0000001", "U0000002").replace("20250301", "20250401"));
+    const result = portfolio(repo);
+    assert.equal(result.accounts[1]?.openPositions[0]?.dilutedUnitCost, "100");
+    assert.equal(result.openPositions[0]?.dilutedUnitCost, null);
+    assert.equal(portfolio(repo, "2025-04-01").openPositions[0]?.dilutedUnitCost, "100");
+  });
+});
+
+test("同户同号更正隔离时同时保护原合约", () => {
+  withRepo(repo => {
+    repo.importFlexXml(sample);
+    const rejected = sample.replace('conid="700009" underlyingConid="4815747"', 'conid="700009" underlyingConid="265598"')
+      .replace('fifoPnlRealized="150.00"', "");
+    repo.importFlexXml(rejected);
+    const result = portfolio(repo);
+    assert.equal(result.openPositions[0]?.dilutedUnitCost, null);
+    assert.deepEqual(result.integrity?.coverage[0]?.symbolIssues.map(i => i.conid).sort(), ["265598","4815747"]);
+  });
+});
+
+test("跨期更正隔离不能放行原期间同号交易", () => {
+  withRepo(repo => {
+    repo.importFlexXml(sample);
+    const rejected = sample.replace(/<OpenPositions>[\s\S]*?<\/OpenPositions>/, "")
+      .replace("20250405", "20250331").replace("20250404", "20250331")
+      .replace('fifoPnlRealized="150.00"', "");
+    repo.importFlexXml(rejected);
+    const result = portfolio(repo, "2025-04-01");
+    assert.equal(result.openPositions[0]?.dilutedUnitCost, null);
+    assert.match(result.integrity!.issues.join(), /跨期更正/);
   });
 });

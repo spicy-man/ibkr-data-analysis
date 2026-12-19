@@ -221,12 +221,18 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
     if (stmtFrom && stmtTo && stmtFrom > stmtTo) throw new FlexParseError("报表日期区间无效");
     const start = [positions.length, trades.length, cashTransactions.length] as const;
     const warningStart = warnings.length;
+    const statementIndex = sections.length / 3;
     const damaged = new Set<string>();
     function isolate(error: unknown, attrs: Attributes, section: string) {
       if (!(error instanceof FlexParseError) || error instanceof ReportConflict) throw error;
       damaged.add(section);
-      warnings.push({ accountId, section, reason: error.message, symbol: attrs.symbol || null,
-        currency: attrs.currency || null, rawId: attrs.tradeID || attrs.transactionID || attrs.conid || null });
+      const category = attrs.assetCategory?.trim().toUpperCase();
+      const affectedConid = category === "STK" ? attrs.conid?.trim() :
+        category === "OPT" ? attrs.underlyingConid?.trim() :
+        section === "CashTransactions" && !category && attrs.conid &&
+          (!attrs.underlyingConid || attrs.conid === attrs.underlyingConid) ? attrs.conid.trim() : undefined;
+      warnings.push({ accountId, section, affectedConid, statementIndex, reason: error.message, symbol: attrs.symbol || null,
+        currency: attrs.currency || null, rawId: (section === "Trades" ? attrs.tradeID : section === "CashTransactions" ? attrs.transactionID : attrs.conid)?.trim() || null });
     }
     for (const attrs of statement.positions) {
       try {
@@ -241,6 +247,7 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
         if (!currency) throw new FlexParseError("缺少 currency");
         if (currency !== REQUIRED_CURRENCY) {
           warnings.push({
+            statementIndex,
             accountId: rowAccount,
             section: "OpenPositions",
             reason: `Skipped non-USD position (currency=${currency || "EMPTY"})`,
@@ -255,6 +262,7 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
         if (!rawCategory) throw new FlexParseError("缺少 assetCategory");
         if (!SUPPORTED_ASSET_CATEGORIES.has(rawCategory)) {
           warnings.push({
+            statementIndex,
             accountId: rowAccount,
             section: "OpenPositions",
             reason: `Skipped unsupported assetCategory=${rawCategory || "EMPTY"}`,
@@ -324,6 +332,7 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
         if (!currency) throw new FlexParseError("缺少 currency");
         if (currency !== REQUIRED_CURRENCY) {
           warnings.push({
+            statementIndex,
             accountId: rowAccount,
             section: "Trades",
             reason: `Skipped non-USD trade (currency=${currency || "EMPTY"})`,
@@ -338,6 +347,7 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
         if (!rawCategory) throw new FlexParseError("缺少 assetCategory");
         if (!SUPPORTED_ASSET_CATEGORIES.has(rawCategory)) {
           warnings.push({
+            statementIndex,
             accountId: rowAccount,
             section: "Trades",
             reason: `Skipped unsupported assetCategory=${rawCategory || "EMPTY"}`,
@@ -419,6 +429,7 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
         if (!currency) throw new FlexParseError("缺少 currency");
         if (currency !== REQUIRED_CURRENCY) {
           warnings.push({
+            statementIndex,
             accountId: rowAccount,
             section: "CashTransactions",
             reason: `Skipped non-USD cash transaction (currency=${currency || "EMPTY"})`,
@@ -482,7 +493,7 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
       const status = !present ? "missing" : invalid ? "invalid" : accepted ? "complete" : "empty";
       const snapshotDate = section === "OpenPositions" && (status === "complete" || status === "empty") ? date : null;
       if (status === "invalid" && !issues.length) {
-        warnings.push({ accountId, section, reason: "区段缺少有效明细或日期不明确", symbol: null, currency: null, rawId: null });
+        warnings.push({ accountId, section, statementIndex, reason: "区段缺少有效明细或日期不明确", symbol: null, currency: null, rawId: null });
       }
       if (snapshotDate && sections.some(s => s.accountId === accountId && s.snapshotDate === snapshotDate))
         throw new FlexParseError("同一分户同日存在多份持仓区段");

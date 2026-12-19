@@ -1,5 +1,6 @@
 import { planBatches } from "../../server/src/engine/batches";
-import { useState } from "react";
+import { dashboardStore } from "./store";
+import { useRef, useState } from "react";
 import type { MergedPositionRow } from "../../shared/src/types";
 import { formatDecimal, parseDecimal } from "../../server/src/money";
 import { costCurve, priceMatrix, readInput, simulate, type Mode, type Scenario } from "../../server/src/engine/dilution";
@@ -105,6 +106,14 @@ function showPanel(dialog: HTMLDialogElement | null) {
 }
 
 export function DilutionPanel({ row, close }: { row: MergedPositionRow; close: () => void }) {
+  const [checked, setChecked] = useState(true);
+  const sequence = useRef(0);
+  function validate(batches: boolean) {
+    const id = ++sequence.current;
+    setChecked(false);
+    void dashboardStore.validateSimulation(row.underlyingConid, batches ? "batches" : "single")
+      .then(ok => { if (id === sequence.current) setChecked(ok); });
+  }
   const [batch, setBatch] = useState<boolean | null>(null);
   const mark = parseDecimal(row.markPrice ?? "0");
   const unit = parseDecimal(row.dilutedUnitCost!);
@@ -123,7 +132,12 @@ export function DilutionPanel({ row, close }: { row: MergedPositionRow; close: (
         <small>USD · 本地模拟，不下单，不写入持仓</small></div>
       <button className="btn" onClick={close}>关闭</button>
     </header>
-    <div className="sim-body">
+    <div className="sim-body" onChangeCapture={() => validate(!!batch)}
+      onClickCapture={event => {
+        if ((event.target as HTMLElement).closest("button[data-batch]")) validate(true);
+        else if ((event.target as HTMLElement).closest("button[data-single]")) validate(false);
+        else if ((event.target as HTMLElement).closest("button")) validate(!!batch);
+      }}>
       <div className="sim-snapshot">
         <div>合并股数<b>{row.openQty}</b></div>
         <div>账面单价<b>{money(parseDecimal(row.bookUnitCost!))}</b></div>
@@ -131,8 +145,8 @@ export function DilutionPanel({ row, close }: { row: MergedPositionRow; close: (
         <div>摊薄总成本<b>{money(parseDecimal(row.dilutedTotalCost!))}</b></div>
       </div>
       <div className="sim-toggle">
-        <button aria-pressed={!batch} onClick={() => batch && setBatch(false)}>单次买入</button>
-        <button aria-pressed={!!batch} onClick={() => setBatch(true)}>分批买入</button>
+        <button data-single aria-pressed={!batch} onClick={() => batch && setBatch(false)}>单次买入</button>
+        <button data-batch aria-pressed={!!batch} onClick={() => setBatch(true)}>分批买入</button>
       </div>
       <div hidden={!!batch}>
       <div className="sim-modes">
@@ -151,14 +165,14 @@ export function DilutionPanel({ row, close }: { row: MergedPositionRow; close: (
       </div>
       <p>{mark > 0n ? <>最近报表价 <button onClick={() => setPrice(formatDecimal(mark))}>{money(mark)}</button>（非实时）</> : "无报表价，请填写买入价"}
         {mode === "target" && mark > 0n && mark < unit && " · 初始目标取报表价与摊薄价的中点，仅作示例"}</p>
-      {p === null || f === null || v === null
+      {!checked ? <p>校验持仓版本…</p> : p === null || f === null || v === null
         ? <p className="sim-alert">请填完整，使用非负数字，最多 8 位小数。</p>
         : <Projection setPrice={setPrice} scenario={{
           quantity: parseDecimal(row.openQty), cost: parseDecimal(row.dilutedTotalCost!),
           mode, value: v, fee: f, price: p, fractional,
         }} />}
       </div>
-      {batch !== null && <div hidden={!batch}><BatchPanel row={row} initial={price} target={values.target} /></div>}
+      {batch !== null && <div hidden={!batch}><BatchPanel checked={checked} row={row} initial={price} target={values.target} /></div>}
     </div>
   </dialog>;
 }
@@ -193,7 +207,7 @@ function ladder(first: bigint, drop: bigint) {
   });
 }
 
-function BatchPanel({ row, initial, target }: { row: MergedPositionRow; initial: string; target: string }) {
+function BatchPanel({ checked, row, initial, target }: { checked: boolean; row: MergedPositionRow; initial: string; target: string }) {
   const [mode, setMode] = useState<Mode>("budget");
   const [budget, setBudget] = useState("");
   const [goal, setGoal] = useState(target);
@@ -215,7 +229,7 @@ function BatchPanel({ row, initial, target }: { row: MergedPositionRow; initial:
     shares: readInput(shares[i]!) ?? 0n,
   }));
   const total = orders.reduce((sum, o) => sum + o.weight, 0n);
-  const result = planBatches({
+  const result = !checked ? { error: "校验持仓版本…", rows: undefined, last: undefined } as const : planBatches({
     quantity: parseDecimal(row.openQty), cost: parseDecimal(row.dilutedTotalCost!),
     mode, orders, value: readInput(value) ?? 0n, fee: readInput(fee) ?? -1n, fractional,
   });

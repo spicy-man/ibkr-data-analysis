@@ -6,6 +6,7 @@ import type {
 type Result<T> = T | Promise<T>;
 
 export interface ActivitySnapshot {
+  readonly common?: ActivitySnapshot;
   readonly integrity?: ImportIntegrity;
   readonly positions: PositionSnapshot[];
   readonly trades: TradeRecord[];
@@ -18,7 +19,7 @@ export interface AnalysisRepository {
   readActivity(sinceDate?: string, includePositions?: boolean): Result<ActivitySnapshot>;
   deleteImport?(importId: number, sha256: string): Result<boolean>;
   listImports(): Result<ImportRecord[]>;
-  previewFlexXml(input: string | Uint8Array): Result<ImportPreview>;
+  previewFlexXml(input: string | Uint8Array, defaultCutoff?: string | null): Result<ImportPreview>;
   importFlexXml(
     input: string | Uint8Array,
     source: ImportSourceType,

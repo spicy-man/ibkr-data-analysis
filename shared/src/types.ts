@@ -16,9 +16,11 @@ export type AssetCategory = "STK" | "OPT";
 
 export type ImportSourceType = "manual_file" | "flex_api";
 
-export type PositionDirection = "LONG" | "SHORT" | "FLAT";
+export type PositionDirection = "LONG" | "SHORT" | "FLAT" | "MIXED" | "OPTIONS";
 
 export interface ParsedWarning {
+  readonly statementIndex?: number;
+  readonly affectedConid?: string;
   readonly accountId: string;
   readonly section: string;
   readonly reason: string;
@@ -155,6 +157,7 @@ export interface ImportPositionDiffItem {
 }
 
 export interface ImportPreview {
+  readonly projected?: { keep: PortfolioSummary; overwrite?: PortfolioSummary };
   readonly sections: readonly SectionState[];
   readonly revision: string;
   readonly sameDayChanges: readonly string[];
@@ -195,7 +198,23 @@ export interface ImportRecord {
   readonly accountIds: readonly string[];
 }
 
+export type CalculationStatus = "incomplete" | "review" | "ready" | "verified";
+
+export interface AccountCoverage {
+  readonly accountId: string;
+  readonly asOfDate: string | null;
+  readonly snapshotImportId: number | null;
+  readonly earliestDate: string | null;
+  readonly sections: readonly (SectionState & { importId: number; reasons: readonly string[] })[];
+  readonly status: CalculationStatus;
+  readonly issues: readonly string[];
+  readonly symbolIssues: readonly { conid: string; reason: string }[];
+}
+
 export interface MergedPositionRow {
+  readonly status: CalculationStatus;
+  readonly reasons: readonly string[];
+  readonly grossQty: string;
   readonly underlyingConid: string;
   readonly underlyingSymbol: string;
   readonly accounts: readonly string[];
@@ -221,32 +240,42 @@ export interface MergedPositionRow {
 }
 
 export interface ImportIntegrity {
+  readonly mergeIssues: readonly string[];
+  readonly version: string;
+  readonly status: CalculationStatus;
+  readonly coverage: readonly AccountCoverage[];
+  readonly commonDate: string | null;
   readonly unavailable: boolean;
   readonly snapshotDates: Readonly<Record<string, string>>;
   readonly issues: readonly string[];
 }
 
 export interface PortfolioSummary {
+  readonly common?: PortfolioSummary;
+  readonly accounts: readonly (PortfolioSummary & { accountId: string })[];
+  readonly status: CalculationStatus;
+  readonly version: string;
   readonly integrity?: ImportIntegrity;
   readonly cutoffDate: string | null;
   readonly asOfDate: string | null;
   readonly openPositions: readonly MergedPositionRow[];
   readonly closedOrOptionOnly: readonly MergedPositionRow[];
-  readonly totalBookCost: string;
-  readonly totalMarketValue: string;
-  readonly totalUnrealizedPnl: string;
-  readonly totalStockRealizedPnl: string;
-  readonly totalOptionRealizedPnl: string;
-  readonly totalDividends: string;
-  readonly totalWithholdingTax: string;
-  readonly totalStockOtherFees: string;
+  readonly totalBookCost: string | null;
+  readonly totalMarketValue: string | null;
+  readonly totalUnrealizedPnl: string | null;
+  readonly totalStockRealizedPnl: string | null;
+  readonly totalOptionRealizedPnl: string | null;
+  readonly totalDividends: string | null;
+  readonly totalWithholdingTax: string | null;
+  readonly totalStockOtherFees: string | null;
   readonly totalDilutedCost: string | null;
-  readonly accountLevelFees: string;
-  readonly accountLevelInterest: string;
-  readonly accountLevelDeposits: string;
+  readonly accountLevelFees: string | null;
+  readonly accountLevelInterest: string | null;
+  readonly accountLevelDeposits: string | null;
 }
 
 export interface DailyCalendarEntry {
+  readonly excluded?: boolean;
   readonly eventDate: string;
   readonly tradeCount: number;
   readonly stockRealizedPnl: string;
@@ -261,6 +290,7 @@ export interface DailyCalendarEntry {
 }
 
 export interface SymbolLedgerEvent {
+  readonly excluded?: boolean;
   readonly eventDate: string;
   readonly eventId: string;
   readonly accountId: string;
@@ -273,4 +303,15 @@ export interface SymbolLedgerEvent {
   readonly commission: string;
   readonly realizedPnlOrCash: string;
   readonly notes: string;
+}
+
+export interface SimulationRequest {
+  readonly kind: "single" | "batches";
+  readonly version: string;
+  readonly underlyingConid: string;
+}
+
+export function canSimulate(row: MergedPositionRow) {
+  return (row.status === "ready" || row.status === "verified") && row.direction === "LONG" &&
+    row.dilutedUnitCost !== null && row.dilutedTotalCost !== null && row.openQty === row.grossQty;
 }

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { isValidIsoDate, loadConfig, loadDotEnv } from "./config.ts";
 import { openLocalRepository, readLedgers } from "./db/local.ts";
 import { FlexParseError } from "./parser/flexXml.ts";
-import { computePortfolioCostBasis } from "./engine/costBasis.ts";
+import { summarizeActivity } from "./engine/costBasis.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
@@ -66,23 +66,14 @@ try {
       throw new Error(`Invalid cutoffDate '${cutoffArg}': expected YYYY-MM-DD`);
     }
     const effectiveCutoff = cutoffArg ?? await repo.getSetting("cutoff_date") ?? (ledger ? null : config.defaultCutoffDate);
-    const { positions, trades, cash, integrity } = await repo.readActivity(effectiveCutoff ?? undefined);
-    if (integrity?.unavailable) throw new FlexParseError("持仓区段待核，暂不可汇总。旧库请使用 rebuild-copy");
-    const summary = computePortfolioCostBasis(positions, trades, cash, effectiveCutoff, integrity);
+    const summary = summarizeActivity(await repo.readActivity(effectiveCutoff || undefined), effectiveCutoff || null);
+    if (summary.integrity?.unavailable) process.exitCode = 1;
     console.log(
       JSON.stringify(
         {
-          asOfDate: summary.asOfDate,
-          integrity,
-          cutoffDate: summary.cutoffDate,
+          ...summary,
           openCount: summary.openPositions.length,
           closedOrOptionOnlyCount: summary.closedOrOptionOnly.length,
-          totalBookCost: summary.totalBookCost,
-          totalDilutedCost: summary.totalDilutedCost,
-          totalStockRealizedPnl: summary.totalStockRealizedPnl,
-          totalOptionRealizedPnl: summary.totalOptionRealizedPnl,
-          totalDividends: summary.totalDividends,
-          totalWithholdingTax: summary.totalWithholdingTax,
         },
         null,
         2,

@@ -10,6 +10,7 @@ import {
   handleGetCalendar,
   handleGetPortfolio,
   handleGetSettings,
+  handleSimulationBasis,
   handleGetSymbolLedger,
   handleHealth,
   handleImportXml,
@@ -64,6 +65,10 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
 
   app.get("/api/portfolio", async (req, res) => {
     sendResult(res, await handleGetPortfolio(ctx, queryCutoff(req)));
+  });
+
+  app.post("/api/simulation-basis", async (req, res) => {
+    sendResult(res, await handleSimulationBasis(ctx, req.body));
   });
 
   app.get("/api/calendar", async (req, res) => {
