@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
@@ -54,6 +54,20 @@ class SymbolLedgerEvent:
     notes: str
 
 
+@dataclass(slots=True)
+class _DayBucket:
+    trade_count: int = 0
+    stock_realized_pnl: Decimal = ZERO
+    option_realized_pnl: Decimal = ZERO
+    commissions: Decimal = ZERO
+    dividends: Decimal = ZERO
+    withholding_tax: Decimal = ZERO
+    other_fees: Decimal = ZERO
+    interest: Decimal = ZERO
+    deposits_withdrawals: Decimal = ZERO
+    symbols: set[str] = field(default_factory=set)
+
+
 def build_daily_calendar(
     trades: Sequence[TradeRecord],
     cash_transactions: Sequence[CashTransactionRecord],
@@ -61,79 +75,53 @@ def build_daily_calendar(
     cutoff_date: date | None = None,
 ) -> tuple[DailyCalendarEntry, ...]:
     """Roll up daily realized PnL, commissions, dividends, taxes, fees, and interest."""
-    buckets: dict[date, dict[str, Decimal | int | set[str]]] = defaultdict(
-        lambda: {
-            "trade_count": 0,
-            "stock_realized_pnl": ZERO,
-            "option_realized_pnl": ZERO,
-            "commissions": ZERO,
-            "dividends": ZERO,
-            "withholding_tax": ZERO,
-            "other_fees": ZERO,
-            "interest": ZERO,
-            "deposits_withdrawals": ZERO,
-            "symbols": set(),
-        }
-    )
+    buckets: dict[date, _DayBucket] = defaultdict(_DayBucket)
 
     for trd in trades:
         if cutoff_date is not None and trd.trade_date < cutoff_date:
             continue
-        b = buckets[trd.trade_date]
-        b["trade_count"] = int(b["trade_count"]) + 1  # type: ignore[arg-type]
-        b["commissions"] = Decimal(str(b["commissions"])) + trd.ib_commission
+        bucket = buckets[trd.trade_date]
+        bucket.trade_count += 1
+        bucket.commissions += trd.ib_commission
         if trd.asset_category is AssetCategory.STK:
-            b["stock_realized_pnl"] = (
-                Decimal(str(b["stock_realized_pnl"])) + trd.fifo_pnl_realized
-            )
+            bucket.stock_realized_pnl += trd.fifo_pnl_realized
         else:
-            b["option_realized_pnl"] = (
-                Decimal(str(b["option_realized_pnl"])) + trd.fifo_pnl_realized
-            )
-        syms = b["symbols"]
-        assert isinstance(syms, set)
-        syms.add(trd.underlying_symbol)
+            bucket.option_realized_pnl += trd.fifo_pnl_realized
+        bucket.symbols.add(trd.underlying_symbol)
 
     for tx in cash_transactions:
         if cutoff_date is not None and tx.report_date < cutoff_date:
             continue
-        b = buckets[tx.report_date]
+        bucket = buckets[tx.report_date]
         if tx.tx_type in DIVIDEND_CASH_TYPES:
-            b["dividends"] = Decimal(str(b["dividends"])) + tx.amount
+            bucket.dividends += tx.amount
         elif tx.tx_type in WITHHOLDING_TAX_TYPES:
-            b["withholding_tax"] = Decimal(str(b["withholding_tax"])) + tx.amount
+            bucket.withholding_tax += tx.amount
         elif tx.tx_type in OTHER_FEE_TYPES:
-            b["other_fees"] = Decimal(str(b["other_fees"])) + tx.amount
+            bucket.other_fees += tx.amount
         elif tx.tx_type in INTEREST_TYPES:
-            b["interest"] = Decimal(str(b["interest"])) + tx.amount
+            bucket.interest += tx.amount
         elif tx.tx_type in DEPOSIT_WITHDRAWAL_TYPES:
-            b["deposits_withdrawals"] = Decimal(str(b["deposits_withdrawals"])) + tx.amount
+            bucket.deposits_withdrawals += tx.amount
         if tx.symbol:
-            syms = b["symbols"]
-            assert isinstance(syms, set)
-            syms.add(tx.symbol)
+            bucket.symbols.add(tx.symbol)
 
-    entries: list[DailyCalendarEntry] = []
-    for event_date in sorted(buckets.keys(), reverse=True):
-        b = buckets[event_date]
-        syms = b["symbols"]
-        assert isinstance(syms, set)
-        entries.append(
-            DailyCalendarEntry(
-                event_date=event_date,
-                trade_count=int(b["trade_count"]),  # type: ignore[arg-type]
-                stock_realized_pnl=Decimal(str(b["stock_realized_pnl"])),
-                option_realized_pnl=Decimal(str(b["option_realized_pnl"])),
-                commissions=Decimal(str(b["commissions"])),
-                dividends=Decimal(str(b["dividends"])),
-                withholding_tax=Decimal(str(b["withholding_tax"])),
-                other_fees=Decimal(str(b["other_fees"])),
-                interest=Decimal(str(b["interest"])),
-                deposits_withdrawals=Decimal(str(b["deposits_withdrawals"])),
-                symbols=tuple(sorted(syms)),
-            )
+    return tuple(
+        DailyCalendarEntry(
+            event_date=event_date,
+            trade_count=bucket.trade_count,
+            stock_realized_pnl=bucket.stock_realized_pnl,
+            option_realized_pnl=bucket.option_realized_pnl,
+            commissions=bucket.commissions,
+            dividends=bucket.dividends,
+            withholding_tax=bucket.withholding_tax,
+            other_fees=bucket.other_fees,
+            interest=bucket.interest,
+            deposits_withdrawals=bucket.deposits_withdrawals,
+            symbols=tuple(sorted(bucket.symbols)),
         )
-    return tuple(entries)
+        for event_date, bucket in sorted(buckets.items(), key=lambda item: item[0], reverse=True)
+    )
 
 
 def build_symbol_ledger(
