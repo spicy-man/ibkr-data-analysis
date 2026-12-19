@@ -56,7 +56,7 @@ export async function fetchFlexStatement(options: FlexClientOptions): Promise<Bu
 
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const maxRetries = options.maxRetries ?? 5;
-  const retryDelayMs = options.retryDelayMs ?? 1500;
+  const retryDelayMs = options.retryDelayMs ?? 3000;
   const sleep = options.sleepImpl ?? defaultSleep;
 
   const sendUrl = new URL(SEND_REQUEST_URL);
@@ -64,18 +64,23 @@ export async function fetchFlexStatement(options: FlexClientOptions): Promise<Bu
   sendUrl.searchParams.set("q", queryId);
   sendUrl.searchParams.set("v", "3");
 
-  const reqResp = await fetchImpl(sendUrl.toString(), {
-    method: "GET",
-    headers: { "User-Agent": DEFAULT_USER_AGENT },
-  });
-  if (!reqResp.ok) {
-    throw new FlexApiError(`Flex SendRequest failed with HTTP ${reqResp.status}`);
-  }
-  const reqXml = await reqResp.text();
-  const reqStatus = extractTag(reqXml, "Status");
-  if (reqStatus !== "Success") {
+  let reqXml = "";
+  for (let attempt = 0; ; attempt += 1) {
+    const reqResp = await fetchImpl(sendUrl.toString(), {
+      method: "GET",
+      headers: { "User-Agent": DEFAULT_USER_AGENT },
+    });
+    if (!reqResp.ok) {
+      throw new FlexApiError(`Flex SendRequest failed with HTTP ${reqResp.status}`);
+    }
+    reqXml = await reqResp.text();
+    if (extractTag(reqXml, "Status") === "Success") break;
     const code = extractTag(reqXml, "ErrorCode");
     const msg = extractTag(reqXml, "ErrorMessage") ?? "Unknown SendRequest error";
+    if (code && RETRYABLE_ERROR_CODES.has(code) && attempt < maxRetries) {
+      await sleep(retryDelayMs * (attempt + 1));
+      continue;
+    }
     throw new FlexApiError(`Flex SendRequest failed (${code ?? "no-code"}): ${msg}`, code);
   }
 
