@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="Synthetic_U1_U2_Portfolio" type="AF">
+  <FlexStatements count="2">
+    <FlexStatement accountId="U0000001" fromDate="20250101" toDate="20250331" period="Custom" whenGenerated="20250401;080000">
+      <OpenPositions>
+        <OpenPosition accountId="U0000001" currency="USD" assetCategory="STK" symbol="NVDA" conid="4815747" reportDate="20250331" position="100" costBasisPrice="120.50" costBasisMoney="12050.00" markPrice="130.00" positionValue="13000.00" fifoPnlUnrealized="950.00" multiplier="1" levelOfDetail="SUMMARY" />
+        <OpenPosition accountId="U0000001" currency="USD" assetCategory="OPT" symbol="NVDA  250417C00140000" conid="700001" underlyingConid="4815747" underlyingSymbol="NVDA" reportDate="20250331" position="-1" costBasisPrice="2.50" costBasisMoney="-250.00" markPrice="1.80" positionValue="-180.00" fifoPnlUnrealized="70.00" putCall="C" strike="140" expiry="20250417" multiplier="100" levelOfDetail="SUMMARY" />
+        <OpenPosition accountId="U0000001" currency="HKD" assetCategory="STK" symbol="0700" conid="9990700" reportDate="20250331" position="100" costBasisPrice="400.00" costBasisMoney="40000.00" markPrice="420.00" positionValue="42000.00" fifoPnlUnrealized="2000.00" multiplier="1" levelOfDetail="SUMMARY" />
+      </OpenPositions>
+      <Trades>
+        <Trade accountId="U0000001" currency="USD" assetCategory="STK" symbol="NVDA" conid="4815747" tradeID="100001" tradeDate="20250115" settleDateTarget="20250116" buySell="SELL" openCloseIndicator="C" quantity="-50" tradePrice="130.00" proceeds="6500.00" ibCommission="-1.00" fifoPnlRealized="499.00" notes="C" transactionType="ExchTrade" levelOfDetail="EXECUTION" />
+        <Trade accountId="U0000001" currency="USD" assetCategory="STK" symbol="NVDA" conid="4815747" tradeID="100001_SUM" tradeDate="20250115" buySell="SELL" openCloseIndicator="C" quantity="-50" tradePrice="130.00" proceeds="6500.00" ibCommission="-1.00" fifoPnlRealized="499.00" notes="C" transactionType="ExchTrade" levelOfDetail="SYMBOL_SUMMARY" />
+        <Trade accountId="U0000001" currency="USD" assetCategory="OPT" symbol="NVDA  250221C00135000" conid="700002" underlyingConid="4815747" underlyingSymbol="NVDA" tradeID="100002" tradeDate="20250221" buySell="BUY" openCloseIndicator="C" quantity="1" tradePrice="0" proceeds="0" ibCommission="0" fifoPnlRealized="218.95" notes="Ep" transactionType="BookTrade" levelOfDetail="EXECUTION" />
+        <Trade accountId="U0000001" currency="USD" assetCategory="OPT" symbol="NVDA  250321P00120000" conid="700003" underlyingConid="4815747" underlyingSymbol="NVDA" tradeID="100003" tradeDate="20250321" buySell="BUY" openCloseIndicator="C" quantity="1" tradePrice="0" proceeds="0" ibCommission="0" fifoPnlRealized="0" notes="A" transactionType="BookTrade" levelOfDetail="EXECUTION" />
+      </Trades>
+      <CashTransactions>
+        <CashTransaction accountId="U0000001" currency="USD" symbol="NVDA" conid="4815747" underlyingConid="4815747" transactionID="200001" reportDate="20250310" type="Dividends" amount="10.00" description="NVDA Cash Dividend" levelOfDetail="DETAIL" />
+        <CashTransaction accountId="U0000001" currency="USD" symbol="NVDA" conid="4815747" underlyingConid="4815747" transactionID="200002" reportDate="20250310" type="Withholding Tax" amount="-1.00" description="NVDA US Tax" levelOfDetail="DETAIL" />
+        <CashTransaction accountId="U0000001" currency="USD" symbol="NVDA" conid="4815747" underlyingConid="4815747" transactionID="200001_SUM" reportDate="20250310" type="Dividends" amount="10.00" description="Summary row" levelOfDetail="SUMMARY" />
+      </CashTransactions>
+    </FlexStatement>
+    <FlexStatement accountId="U0000002" fromDate="20250101" toDate="20250331" period="Custom" whenGenerated="20250401;080000">
+      <OpenPositions>
+        <OpenPosition accountId="U0000002" currency="USD" assetCategory="STK" symbol="NVDA" conid="4815747" reportDate="20250331" position="50" costBasisPrice="110.00" costBasisMoney="5500.00" markPrice="130.00" positionValue="6500.00" fifoPnlUnrealized="1000.00" multiplier="1" levelOfDetail="SUMMARY" />
+      </OpenPositions>
+      <Trades>
+        <Trade accountId="U0000002" currency="USD" assetCategory="STK" symbol="AAPL" conid="265598" tradeID="100004" tradeDate="20250210" settleDateTarget="20250211" buySell="SELL" openCloseIndicator="C" quantity="-20" tradePrice="230.00" proceeds="4600.00" ibCommission="-1.00" fifoPnlRealized="300.00" notes="C" transactionType="ExchTrade" levelOfDetail="EXECUTION" />
+      </Trades>
+      <CashTransactions>
+        <CashTransaction accountId="U0000002" currency="USD" symbol="AAPL" conid="265598" underlyingConid="265598" transactionID="200003" reportDate="20250215" type="Dividends" amount="5.00" description="AAPL Cash Dividend" levelOfDetail="DETAIL" />
+        <CashTransaction accountId="U0000002" currency="USD" symbol="AAPL" conid="265598" underlyingConid="265598" transactionID="200004" reportDate="20250215" type="Withholding Tax" amount="-0.50" description="AAPL US Tax" levelOfDetail="DETAIL" />
+      </CashTransactions>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>

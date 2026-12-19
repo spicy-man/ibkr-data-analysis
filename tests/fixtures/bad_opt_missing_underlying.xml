@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="BadOpt">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U0000001" fromDate="20250101" toDate="20250102">
+      <OpenPositions>
+        <OpenPosition currency="USD" assetCategory="OPT" symbol="NVDA 250417C140"
+                      conid="700001" position="-1" costBasisMoney="-100" />
+      </OpenPositions>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>

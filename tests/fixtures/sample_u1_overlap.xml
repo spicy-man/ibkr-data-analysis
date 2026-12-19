@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="Synthetic_Overlap" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U0000001" fromDate="20250301" toDate="20250405">
+      <OpenPositions>
+        <OpenPosition accountId="U0000001" currency="USD" assetCategory="STK"
+                      symbol="NVDA" conid="4815747" reportDate="20250405"
+                      position="100" costBasisPrice="120.50" costBasisMoney="12050.00"
+                      markPrice="135.00" positionValue="13500.00"
+                      fifoPnlUnrealized="1450.00" multiplier="1" levelOfDetail="SUMMARY" />
+      </OpenPositions>
+      <Trades>
+        <Trade accountId="U0000001" currency="USD" assetCategory="OPT"
+               symbol="NVDA  250321P00120000" conid="700003" underlyingConid="4815747"
+               underlyingSymbol="NVDA" tradeID="100003" tradeDate="20250321"
+               buySell="BUY" openCloseIndicator="C" quantity="1" tradePrice="0"
+               proceeds="0" ibCommission="0" fifoPnlRealized="0" notes="A"
+               transactionType="BookTrade" levelOfDetail="EXECUTION" />
+        <Trade accountId="U0000001" currency="USD" assetCategory="OPT"
+               symbol="NVDA  250404C00140000" conid="700009" underlyingConid="4815747"
+               underlyingSymbol="NVDA" tradeID="100009" tradeDate="20250404"
+               buySell="BUY" openCloseIndicator="C" quantity="1" tradePrice="0"
+               proceeds="0" ibCommission="0" fifoPnlRealized="150.00" notes="Ep"
+               transactionType="BookTrade" levelOfDetail="EXECUTION" />
+      </Trades>
+      <CashTransactions>
+        <CashTransaction accountId="U0000001" currency="USD" symbol="NVDA"
+                         conid="4815747" underlyingConid="4815747" transactionID="200001"
+                         reportDate="20250310" type="Dividends" amount="10.00"
+                         description="NVDA Cash Dividend" levelOfDetail="DETAIL" />
+      </CashTransactions>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>
