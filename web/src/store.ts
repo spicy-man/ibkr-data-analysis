@@ -69,6 +69,7 @@ function emit(): void {
   }
 }
 
+let refreshId = 0;
 let credentialRevision = 0;
 let cooldownTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -156,27 +157,51 @@ export const dashboardStore = {
     }
   },
 
+  async validateSimulation(underlyingConid: string, kind: "single" | "batches") {
+    const portfolio = state.portfolio;
+    if (!portfolio?.version) return false;
+    try {
+      const result = await fetchJson<{ version: string }>("/api/simulation-basis", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ underlyingConid, version: portfolio.version, kind }),
+      });
+      if (result.version !== portfolio.version) throw new Error("推演版本已过期");
+      return state.portfolio === portfolio;
+    } catch (error) {
+      if (state.portfolio === portfolio) patch({ portfolio: null, calendar: [],
+        error: error instanceof Error ? error.message : "推演校验失败，请刷新" });
+      return false;
+    }
+  },
+
   async refreshData(cutoffOverride?: string): Promise<void> {
+    const id = ++refreshId;
+    this.closeLedger();
+    patch({ portfolio: null, calendar: [], loading: true });
     const cutoff = cutoffOverride ?? state.cutoffDate;
     const qs = cutoff ? `?cutoffDate=${encodeURIComponent(cutoff)}` : "";
     try {
       const [portfolioResponse, calendarResp, importsResp] = await Promise.all([
         request(`/api/portfolio${qs}`),
-        fetchJson<{ entries: DailyCalendarEntry[] }>(`/api/calendar${qs}`),
+        fetchJson<{ entries: DailyCalendarEntry[]; excluded: DailyCalendarEntry[]; version: string }>(`/api/calendar${qs}`),
         fetchJson<{ imports: ImportRecord[] }>("/api/imports"),
       ]);
       const body = await portfolioResponse.json() as PortfolioSummary & { error?: string };
+      if (id !== refreshId) return;
       if (!portfolioResponse.ok && !(portfolioResponse.status === 409 && body.integrity?.unavailable))
         throw new Error(body.error ?? "持仓加载失败");
+      if (body.version !== calendarResp.version || (body.cutoffDate ?? "") !== cutoff)
+        throw new Error("账本或统计区间已变化，请刷新");
       patch({
         loading: false,
         unavailable: body.integrity?.unavailable ? body.integrity : null,
-        portfolio: portfolioResponse.ok ? body : null,
-        calendar: calendarResp.entries,
+        portfolio: body,
+        calendar: [...calendarResp.entries, ...calendarResp.excluded.map(e => ({ ...e, excluded: true }))],
         imports: importsResp.imports,
         error: null,
       });
     } catch (err) {
+      if (id !== refreshId) return;
       patch({
         loading: false,
         portfolio: null,
@@ -186,7 +211,10 @@ export const dashboardStore = {
   },
 
   async updateCutoffDate(nextDate: string): Promise<void> {
-    patch({ cutoffDate: nextDate, loading: true, error: null, notice: null });
+    if (state.loading || state.confirming || state.deleting) return;
+    ++refreshId;
+    this.closeLedger();
+    patch({ portfolio: null, calendar: [], cutoffDate: nextDate, loading: true, error: null, notice: null });
     try {
       await fetchJson<{ cutoffDate: string | null }>("/api/settings/cutoff-date", {
         method: "PUT",
@@ -194,13 +222,11 @@ export const dashboardStore = {
         body: JSON.stringify({ cutoffDate: nextDate || null }),
       });
       await this.refreshData(nextDate);
-      if (state.selectedConid && state.selectedSymbol) {
-        await this.openLedger(state.selectedConid, state.selectedSymbol);
-      }
+      if (state.error) return;
       patch({
         notice: nextDate
           ? `已切换起始计算日为 ${nextDate} 并重算全部摊薄成本`
-          : "已清除起始日期限制，统计全部历史流水",
+          : "已清除起始日期限制，按已导入区间统计",
       });
     } catch (err) {
       patch({
@@ -220,10 +246,12 @@ export const dashboardStore = {
     });
     const qs = state.cutoffDate ? `?cutoffDate=${encodeURIComponent(state.cutoffDate)}` : "";
     try {
-      const resp = await fetchJson<{ events: SymbolLedgerEvent[] }>(
+      const resp = await fetchJson<{ events: SymbolLedgerEvent[]; excluded: SymbolLedgerEvent[]; version: string }>(
         `/api/symbols/${encodeURIComponent(underlyingConid)}/ledger${qs}`,
       );
-      patch({ ledgerLoading: false, ledgerEvents: resp.events });
+      if (state.selectedConid !== underlyingConid) return;
+      if (resp.version !== state.portfolio?.version) throw new Error("流水版本已变化，请刷新");
+      patch({ ledgerLoading: false, ledgerEvents: [...resp.events, ...resp.excluded.map(e => ({ ...e, excluded: true }))] });
     } catch (err) {
       patch({
         ledgerLoading: false,

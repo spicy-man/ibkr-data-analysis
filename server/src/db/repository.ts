@@ -1,5 +1,7 @@
 import type { ActivitySnapshot, AnalysisRepository } from "./analysisRepository.ts";
-import { createHash } from "node:crypto";
+import { assessCoverage, type Evidence } from "../engine/coverage.ts";
+import { summarizeActivity } from "../engine/costBasis.ts";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -197,8 +199,12 @@ export class SQLiteRepository implements AnalysisRepository {
   }
 
   #revision(): string {
-    return this.#db.prepare("SELECT import_id FROM raw_xml_imports ORDER BY import_id").all()
-      .map(row => row.import_id).join(",");
+    const imports = this.#db.prepare(`SELECT import_id, sha256, value FROM raw_xml_imports
+      LEFT JOIN app_settings ON key = 'import_overwrite:' || import_id ORDER BY import_id`).all();
+    return createHash("sha256").update(JSON.stringify([
+      this.getSetting("ledger_binding"), this.getSetting("cutoff_date"), this.getSetting("cutoff_revision"),
+      this.#db.prepare("SELECT seq FROM sqlite_sequence WHERE name='raw_xml_imports'").get(), imports,
+    ])).digest("hex");
   }
 
   #legacy() {
@@ -239,13 +245,32 @@ export class SQLiteRepository implements AnalysisRepository {
     return target;
   }
 
-  previewFlexXml(xmlInput: string | Uint8Array): ImportPreview {
+  previewFlexXml(xmlInput: string | Uint8Array, defaultCutoff: string | null = null): ImportPreview {
     const report = parseFlexXml(typeof xmlInput === "string" ? xmlInput : Buffer.from(xmlInput), this.#accounts);
     this.#db.exec("BEGIN");
     try {
       const result = this.#preview(report);
+      const cutoff = (this.getSetting("cutoff_date") ?? defaultCutoff) || null;
+      // Exercise the actual confirmation policy without persisting any rows or archives.
+      const project = (overwrite: boolean) => {
+        this.#db.exec("SAVEPOINT projection");
+        try {
+          if (!result.alreadyImported) {
+            const id = Number(this.#db.prepare(`INSERT INTO raw_xml_imports
+              (sha256,source_type,imported_at,query_name,account_ids_json) VALUES (?, 'manual_file', '', '', '[]')`)
+              .run(report.sha256).lastInsertRowid);
+            this.setSetting(`import_overwrite:${id}`, overwrite ? "1" : "0");
+            this.#applyReport(report, id, overwrite);
+          }
+          return summarizeActivity(this.#activity(cutoff ?? undefined), cutoff);
+        } finally {
+          this.#db.exec("ROLLBACK TO projection; RELEASE projection");
+        }
+      };
+      const projected = { keep: project(false),
+        overwrite: result.sameDayChanges.length || result.changedRecords.length ? project(true) : undefined };
       this.#db.exec("COMMIT");
-      return result;
+      return { ...result, projected };
     } catch (error) {
       this.#db.exec("ROLLBACK");
       throw error;
@@ -667,43 +692,58 @@ export class SQLiteRepository implements AnalysisRepository {
   readActivity(sinceDate?: string, includePositions = true): ActivitySnapshot {
     this.#db.exec("BEGIN");
     try {
-      const dates = includePositions ? this.#latestDates() : new Map<string, string>();
-      const issues = new Set<string>();
-      let unavailable = includePositions && this.#legacy();
-      if (unavailable) issues.add("旧库区段状态待核，请先用 rebuild-copy 重建副本");
-      const current = this.#db.prepare("SELECT import_id FROM snapshot_dates WHERE account_id=? AND snapshot_date=?");
-      for (const row of includePositions ? this.#db.prepare("SELECT * FROM report_state ORDER BY import_id").all() : []) {
-        const sections: ParsedFlexReport["sections"] = JSON.parse(String(row.sections));
-        for (const section of sections) {
-          if (section.section === "OpenPositions" && section.status === "missing" && !dates.has(section.accountId)) {
-            unavailable = true;
-            issues.add(section.accountId + " · 尚无有效持仓快照");
-          }
-          if (section.status !== "invalid") continue;
-          if (section.section === "OpenPositions") {
-            const date = dates.get(section.accountId);
-            if (!date) unavailable = true;
-            if (date && section.to && (date > section.to ||
-                (date === section.to && Number(current.get(section.accountId, date)?.import_id) > Number(row.import_id)))) continue;
-          }
-          const warnings: ParsedFlexReport["warnings"] = JSON.parse(String(row.warnings));
-          const reasons = warnings.filter(w => w.accountId === section.accountId && w.section === section.section)
-            .map(w => [w.symbol, w.reason].filter(Boolean).join(" "));
-          issues.add([section.accountId, section.to, section.section, ...reasons].join(" · "));
-        }
-      }
-      const snapshot = {
-        ...(dates.size || issues.size ? { integrity: { unavailable, snapshotDates: Object.fromEntries(dates), issues: [...issues] } } : {}),
-        positions: includePositions ? this.getLatestPositions() : [],
-        trades: this.listTrades(sinceDate),
-        cash: this.listCashTransactions(sinceDate),
-      };
+      const snapshot = this.#activity(sinceDate, includePositions);
       this.#db.exec("COMMIT");
       return snapshot;
     } catch (error) {
       this.#db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  #activity(sinceDate?: string, includePositions = true): ActivitySnapshot {
+    const trades = this.listTrades(sinceDate);
+    const cash = this.listCashTransactions(sinceDate);
+    const positions = includePositions ? this.getLatestPositions() : [];
+    const data = { positions, trades, cash };
+    if (!includePositions) return data;
+    const legacy = this.#legacy();
+    const evidence: Evidence[] = [];
+    for (const row of this.#db.prepare("SELECT * FROM report_state ORDER BY import_id").all()) {
+      const sections: ParsedFlexReport["sections"] = JSON.parse(String(row.sections));
+      const warnings: ParsedFlexReport["warnings"] = JSON.parse(String(row.warnings));
+      for (const [index, s] of sections.entries()) evidence.push({ ...s, importId: Number(row.import_id),
+        warnings: warnings.filter(w => w.section === s.section && w.accountId === s.accountId &&
+          (w.statementIndex === undefined || w.statementIndex === Math.floor(index / 3))) });
+    }
+    if (!legacy && !evidence.length) return data;
+    const anchors = new Map<string, { date: string; importId: number }>();
+    const days = new Map<string, typeof anchors>();
+    for (const row of this.#db.prepare("SELECT * FROM snapshot_dates ORDER BY snapshot_date DESC").all()) {
+      const id = String(row.account_id);
+      const date = String(row.snapshot_date);
+      const anchor = { date, importId: Number(row.import_id) };
+      if (!anchors.has(id)) anchors.set(id, anchor);
+      if (!days.has(date)) days.set(date, new Map());
+      days.get(date)!.set(id, anchor);
+    }
+    const version = this.#revision() + "/" + (sinceDate ?? "");
+    const assess = (dates: typeof anchors, historical = false) => assessCoverage(
+      evidence, dates, this.#accounts ?? [], trades, cash, sinceDate, version, legacy, historical);
+    const integrity = assess(anchors);
+    if (!integrity.commonDate && !integrity.unavailable) {
+      for (const [day, dates] of days) {
+        if (dates.size !== integrity.coverage.length || (sinceDate && day < sinceDate)) continue;
+        const proof = assess(dates, true);
+        if (proof.status !== "ready") continue;
+        const common = {
+          integrity: proof, positions: [...dates.keys()].flatMap(id => this.#positions(id, day)),
+          trades: trades.filter(t => t.tradeDate <= day), cash: cash.filter(c => c.reportDate <= day),
+        };
+        return { ...data, integrity, common };
+      }
+    }
+    return { ...data, integrity };
   }
 
   getLatestPositions(): PositionSnapshot[] {
@@ -830,6 +870,8 @@ export class SQLiteRepository implements AnalysisRepository {
   }
 
   setSetting(key: string, value: string): void {
+    if (key === "cutoff_date" && this.getSetting(key) !== value)
+      this.setSetting("cutoff_revision", randomUUID());
     this.#db
       .prepare(
         `INSERT INTO app_settings (key, value, updated_at)

@@ -1,3 +1,4 @@
+import { CalculationInfo } from "./CalculationInfo";
 import { useState } from "react";
 import type { ImportCalendarDay, ImportPositionDiffItem, PendingImportPreview } from "../../shared/src/types";
 import { dashboardStore } from "./store";
@@ -63,7 +64,7 @@ function PreviewBody({ item, remaining }: { item: PendingImportPreview; remainin
   const p = item.preview;
   const dayMap = new Map(p.calendar.map((d) => [d.date, d]));
   const hasChanges = !p.alreadyImported && p.trades.changed + p.cashTransactions.changed + p.sameDayChanges.length > 0;
-  const nothingNew = p.trades.new + p.cashTransactions.new === 0 && !hasChanges && !p.positions.snapshotDate;
+  const projection = overwrite ? p.projected?.overwrite : p.projected?.keep;
 
   return (
     <div className="modal-backdrop">
@@ -76,7 +77,9 @@ function PreviewBody({ item, remaining }: { item: PendingImportPreview; remainin
         {p.warnings.filter(w => w.section === "FlexStatement").map(w =>
           <div role="alert" className="banner banner-info" key={w.accountId}>{w.reason} · {w.accountId}</div>)}
         {p.alreadyImported && <div className="banner banner-info">这份报文（SHA-256 相同）已经导入过，确认也不会产生变化。</div>}
-        {nothingNew && !p.alreadyImported && <div className="banner banner-info">没有新增数据，内容与本地一致。</div>}
+        {projection && (!hasChanges || overwrite !== undefined) && <>
+          <h3>确认后的核算预览</h3><CalculationInfo summary={projection} preview />
+        </>}
 
         <div className="prev-stats">
           <div>成交：新增 <strong>{p.trades.new}</strong> · 已存在 {p.trades.unchanged} · 内容变化 <strong>{p.trades.changed}</strong></div>

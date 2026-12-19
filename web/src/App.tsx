@@ -1,3 +1,6 @@
+import { canSimulate } from "../../shared/src/types";
+import { formatDecimal, parseDecimal } from "../../server/src/money";
+import { CalculationInfo, statusName } from "./CalculationInfo";
 import type { LocalLedger } from "../../shared/src/types";
 import { DilutionPanel } from "./DilutionPanel";
 import { useState, useRef, useSyncExternalStore } from "react";
@@ -16,7 +19,7 @@ function PositionTable({
   onSelect: (conid: string, symbol: string) => void;
 }) {
   const [selected, select] = useState<string | null>(null);
-  const active = rows.find(row => row.underlyingConid === selected && row.direction === "LONG" && row.dilutedUnitCost !== null);
+  const active = rows.find(row => row.underlyingConid === selected && canSimulate(row));
   if (rows.length === 0) {
     return <div className="empty-state">{emptyText}</div>;
   }
@@ -42,7 +45,7 @@ function PositionTable({
         </thead>
         <tbody>
           {rows.map((row) => {
-            const netDiv = String(Number(row.dividends) + Number(row.withholdingTax));
+            const netDiv = formatDecimal(parseDecimal(row.dividends) + parseDecimal(row.withholdingTax));
             const dirClass =
               row.direction === "LONG"
                 ? "badge badge-long"
@@ -56,14 +59,15 @@ function PositionTable({
                 onClick={() => onSelect(row.underlyingConid, row.underlyingSymbol)}
               >
                 <td className="left symbol-cell">
-                  {row.underlyingSymbol}
+                  {row.underlyingSymbol} · {row.underlyingConid}
+                  <div className="muted">{statusName[row.status]} {row.reasons.join("，")}</div>
                   <span className={dirClass}>{row.direction}</span>
                   {row.openOptions.length > 0 && (
                     <span className="badge badge-opt">{row.openOptions.length} 期权腿</span>
                   )}
                 </td>
                 <td className="left muted">{row.accounts.join(" + ")}</td>
-                <td>{formatQty(row.openQty)}</td>
+                <td>净 {row.openQty}<br />毛 {row.grossQty}</td>
                 <td>{formatMoney(row.bookCostTotal)}</td>
                 <td>{formatMoney(row.bookUnitCost)}</td>
                 <td>{formatMoney(row.markPrice)}</td>
@@ -79,12 +83,13 @@ function PositionTable({
                   {formatSignedMoney(row.netDilutionOffset)}
                 </td>
                 <td className={pnlClassName(row.dilutedUnitCost)}>
-                  <strong>{formatMoney(row.dilutedUnitCost)}</strong>
-                  {row.direction === "LONG" && row.dilutedUnitCost !== null && (
+                  <strong>{formatMoney(row.dilutedUnitCost, 8)}</strong>
+                  {canSimulate(row) && (
                     <button className="sim-open" aria-label={row.underlyingSymbol + " 摊薄推演"}
                       onClick={event => {
                         event.stopPropagation();
-                        select(row.underlyingConid);
+                        void dashboardStore.validateSimulation(row.underlyingConid, "single")
+                          .then(ok => { if (ok) select(row.underlyingConid); });
                       }}>推演</button>
                   )}
                 </td>
@@ -142,7 +147,7 @@ export function App({ ledgers, selected, selectLedger }: {
             <label htmlFor="cutoff-date">起始计算日</label>
             <input
               id="cutoff-date"
-              type="date" disabled={state.deleting}
+              type="date" disabled={state.deleting || state.loading || state.confirming || !!state.previewQueue.length}
               value={state.cutoffDate}
               onChange={(e) => {
                 void dashboardStore.updateCutoffDate(e.target.value);
@@ -234,8 +239,7 @@ export function App({ ledgers, selected, selectLedger }: {
         </div>
       )}
 
-      {portfolio?.integrity?.issues.map(issue =>
-        <div role="alert" className="banner banner-info" key={issue}>{issue}，仅展示已收录分项，暂停摊薄和推演。</div>)}
+      {portfolio && <CalculationInfo summary={portfolio} />}
       {portfolio && (
         <section className="kpi-grid">
           <div className="kpi-card">
@@ -247,7 +251,7 @@ export function App({ ledgers, selected, selectLedger }: {
             <div className="kpi-label">在手真实摊薄总成本</div>
             <div className="kpi-value">{formatMoney(portfolio.totalDilutedCost)}</div>
             <div className="kpi-sub">
-              {portfolio.cutoffDate ? `自 ${portfolio.cutoffDate} 起摊薄` : "全历史流水摊薄"}
+              {portfolio.cutoffDate ? `自 ${portfolio.cutoffDate} 起摊薄` : "按已导入区间摊薄"}
             </div>
           </div>
           <div className="kpi-card">
@@ -297,9 +301,9 @@ export function App({ ledgers, selected, selectLedger }: {
         ) : state.unavailable && (state.activeTab === "open" || state.activeTab === "closed") ? (
           <div role="alert" className="empty-state">缺少可信持仓快照，暂不判断清仓。{state.unavailable.issues.join("；")}</div>
         ) : state.activeTab === "open" ? (
-          <PositionTable
+          <PositionTable key={portfolio?.version}
             rows={portfolio?.openPositions ?? []}
-            emptyText="暂无当前合并持仓，请先点击右上角「导入历史 XML」。"
+            emptyText={portfolio?.accounts.length && !portfolio.asOfDate ? "请展开上方分户结果查看各户持仓。" : "暂无当前合并持仓。"}
             onSelect={(conid, sym) => void dashboardStore.openLedger(conid, sym)}
           />
         ) : state.activeTab === "closed" ? (
@@ -326,8 +330,8 @@ export function App({ ledgers, selected, selectLedger }: {
               </thead>
               <tbody>
                 {state.calendar.map((entry) => (
-                  <tr key={entry.eventDate}>
-                    <td className="left"><strong>{entry.eventDate}</strong></td>
+                  <tr key={entry.eventDate + String(entry.excluded)}>
+                    <td className="left"><strong>{entry.eventDate}</strong>{entry.excluded && " · 无对应快照，未计入"}</td>
                     <td>{entry.tradeCount}</td>
                     <td className={pnlClassName(entry.stockRealizedPnl)}>
                       {formatSignedMoney(entry.stockRealizedPnl)}
@@ -343,7 +347,7 @@ export function App({ ledgers, selected, selectLedger }: {
                       {formatSignedMoney(entry.withholdingTax)}
                     </td>
                     <td className={pnlClassName(entry.interest)}>
-                      {formatSignedMoney(String(Number(entry.interest) + Number(entry.otherFees)))}
+                      {formatSignedMoney(formatDecimal(parseDecimal(entry.interest) + parseDecimal(entry.otherFees)))}
                     </td>
                     <td className="left muted">{entry.symbols.join(", ")}</td>
                   </tr>
@@ -425,7 +429,7 @@ export function App({ ledgers, selected, selectLedger }: {
                     <tbody>
                       {state.ledgerEvents.map((ev) => (
                         <tr key={JSON.stringify([ev.accountId, ev.source, ev.eventId])}>
-                          <td className="left">{ev.eventDate}<div className="muted">{ev.accountId}</div></td>
+                          <td className="left">{ev.eventDate}{ev.excluded && " · 未计入"}<div className="muted">{ev.accountId}</div></td>
                           <td className="left">{ev.category}</td>
                           <td className="left">
                             {ev.symbol} <span className="muted">{ev.description}</span>
