@@ -21,13 +21,13 @@ test("standalone reopens the original database, named ledgers isolate accounts, 
   legacy.importFlexXml(xml);
   legacy.close();
   const standalone = openLocalRepository(config, { kind: "standalone" });
-  const a = openLocalRepository(config, { kind: "ledger", ledgerId: "A" });
-  const b = openLocalRepository(config, { kind: "ledger", ledgerId: "B" });
+  const a = openLocalRepository(config, { kind: "ledger", accountIds: ["U0000001", "U0000002"], ledgerId: "A" });
+  const b = openLocalRepository(config, { kind: "ledger", accountIds: ["U0000001", "U0000002"], ledgerId: "B" });
   t.after(() => {
     for (const repo of [a, b, standalone]) repo.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  assert.throws(() => openLocalRepository(config, { kind: "ledger", ledgerId: " " }));
+  assert.throws(() => openLocalRepository(config, { kind: "ledger", accountIds: ["U0000001", "U0000002"], ledgerId: " " }));
   assert.equal((await standalone.listImports()).length, 1);
   assert.equal((await a.listImports()).length, 0);
   await a.setSetting("cutoff_date", "2025-01-01");
@@ -44,7 +44,7 @@ test("standalone reopens the original database, named ledgers isolate accounts, 
   const paths = await Promise.all([a, b, standalone].map(async repo => (await repo.listImports())[0]?.filePath));
   assert.equal(new Set(paths).size, 3);
   assert.ok(paths.every(file => file && fs.existsSync(file)));
-  const reopened = openLocalRepository(config, { kind: "ledger", ledgerId: "A" });
+  const reopened = openLocalRepository(config, { kind: "ledger", accountIds: ["U0000001", "U0000002"], ledgerId: "A" });
   try {
     assert.equal(await reopened.getSetting("cutoff_date"), "2025-01-01");
     assert.deepEqual(await reopened.readActivity(), snapshot);
@@ -56,8 +56,8 @@ test("standalone reopens the original database, named ledgers isolate accounts, 
 test("async repository supports preview, single confirmation and portfolio without leaking pending IDs", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ibkr-async-"));
   const config = loadConfig({ IBKR_DATA_DIR: dir });
-  const local = openLocalRepository(config, { kind: "ledger", ledgerId: "A" });
-  const other = openLocalRepository(config, { kind: "ledger", ledgerId: "B" });
+  const local = openLocalRepository(config, { kind: "ledger", accountIds: ["U0000001", "U0000002"], ledgerId: "A" });
+  const other = openLocalRepository(config, { kind: "ledger", accountIds: ["U0000001", "U0000002"], ledgerId: "B" });
   t.after(() => {
     local.close();
     other.close();

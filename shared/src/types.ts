@@ -1,3 +1,17 @@
+export type FlexPurpose = "analysis" | "nav";
+
+export interface FlexStatus {
+  readonly hasFlexCredentials: boolean;
+  readonly hasNavCredentials: boolean;
+  readonly flexCooldownUntil: string | null;
+}
+
+export interface LocalLedger {
+  readonly ledgerId: string;
+  readonly name: string;
+  readonly accountIds: readonly string[];
+}
+
 export type AssetCategory = "STK" | "OPT";
 
 export type ImportSourceType = "manual_file" | "flex_api";
@@ -105,6 +119,7 @@ export interface ImportRecordCounts {
 }
 
 export interface ImportChangedRecord {
+  readonly accountId: string;
   readonly kind: "trade" | "cash";
   readonly id: string;
   readonly date: string;

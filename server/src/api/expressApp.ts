@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import express, { type Express, type Request, type Response } from "express";
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import {
   handleCancelImport,
   handleDeleteImport,
@@ -36,6 +36,19 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
 
   app.use(express.json({ limit: "30mb" }));
   app.use(express.text({ type: ["application/xml", "text/xml"], limit: "30mb" }));
+
+  // Body-parser errors can include excerpts of credential values.
+  app.use((err: { status?: number }, _req: Request, res: Response, _next: NextFunction) => {
+    res.status(err.status === 413 ? 413 : 400).json({ error: "请求正文格式错误或过大" });
+  });
+
+  app.use("/api/sync/flex", (req, res, next) => {
+    if ([req.body?.purpose, req.query.purpose].some(value => value !== undefined && value !== "analysis")) {
+      res.status(400).json({ error: "此入口仅支持持仓分析" });
+      return;
+    }
+    next();
+  });
 
   app.get("/api/health", async (_req, res) => {
     sendResult(res, await handleHealth(ctx));
@@ -75,6 +88,10 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
   });
 
   app.put("/api/settings/flex-credentials", async (req, res) => {
+    if (req.query.purpose !== undefined) {
+      res.status(400).json({ error: "请仅在请求正文指定查询用途" });
+      return;
+    }
     try {
       sendResult(res, await handleSaveFlexCredentials(ctx, req.body));
     } catch {
@@ -119,6 +136,11 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
     }
   });
 
+  serveWeb(app, webDistDir);
+  return app;
+}
+
+export function serveWeb(app: Express, webDistDir?: string) {
   if (webDistDir && fs.existsSync(webDistDir)) {
     app.use(express.static(webDistDir));
     app.get("/{*splat}", (_req, res) => {
@@ -126,5 +148,4 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
     });
   }
 
-  return app;
 }

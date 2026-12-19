@@ -1,5 +1,7 @@
 import type {
   DailyCalendarEntry,
+  FlexPurpose,
+  FlexStatus,
   ImportRecord,
   ImportSummary,
   ImportPreview,
@@ -10,7 +12,8 @@ import type {
 
 export type ActiveTab = "open" | "closed" | "calendar" | "imports";
 
-export interface DashboardState {
+export interface DashboardState extends FlexStatus {
+  readonly savingPurpose: FlexPurpose | null;
   readonly loading: boolean;
   readonly syncing: boolean;
   readonly deleting: boolean;
@@ -19,8 +22,6 @@ export interface DashboardState {
   readonly confirming: boolean;
   readonly error: string | null;
   readonly notice: string | null;
-  readonly hasFlexCredentials: boolean;
-  readonly flexCooldownUntil: string | null;
   readonly cutoffDate: string;
   readonly activeTab: ActiveTab;
   readonly portfolio: PortfolioSummary | null;
@@ -42,6 +43,8 @@ const initialState: DashboardState = {
   error: null,
   notice: null,
   hasFlexCredentials: false,
+  hasNavCredentials: false,
+  savingPurpose: null,
   flexCooldownUntil: null,
   cutoffDate: "",
   activeTab: "open",
@@ -78,8 +81,21 @@ function patch(partial: Partial<DashboardState>): void {
   emit();
 }
 
+let ledgerSession = "";
+
+export function bindLedgerSession(token: string) {
+  if (!token || ledgerSession) throw new Error("请刷新页面重新选择账本");
+  ledgerSession = token;
+}
+
+function request(url: string, init?: RequestInit) {
+  const headers = new Headers(init?.headers);
+  if (ledgerSession) headers.set("X-Ledger-Session", ledgerSession);
+  return fetch(url, { ...init, headers });
+}
+
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(url, init);
+  const resp = await request(url, init);
   const body = (await resp.json()) as T & { error?: string };
   if (!resp.ok) {
     throw new Error(body.error ?? `HTTP ${resp.status}`);
@@ -116,13 +132,14 @@ export const dashboardStore = {
     try {
       const revision = credentialRevision;
       const [health, settings] = await Promise.all([
-        fetchJson<{ hasFlexCredentials: boolean; flexCooldownUntil: string | null }>("/api/health"),
+        fetchJson<FlexStatus>("/api/health"),
         fetchJson<{ cutoffDate: string | null }>("/api/settings"),
       ]);
       const cutoffDate = settings.cutoffDate ?? "";
       patch({
         ...(revision === credentialRevision && {
           hasFlexCredentials: health.hasFlexCredentials,
+          hasNavCredentials: health.hasNavCredentials,
           flexCooldownUntil: health.flexCooldownUntil,
         }),
         cutoffDate,
@@ -274,25 +291,33 @@ export const dashboardStore = {
     if (!current) return;
     patch({ previewQueue: state.previewQueue.slice(1) });
     try {
-      await fetch(`/api/imports/pending/${encodeURIComponent(current.pendingId)}`, { method: "DELETE" });
+      await request(`/api/imports/pending/${encodeURIComponent(current.pendingId)}`, { method: "DELETE" });
     } catch {
       // 暂存项会在服务端自动过期，忽略清理失败。
     }
   },
 
-  async saveFlexCredentials(token: string, queryId: string): Promise<boolean> {
+  async saveFlexCredentials(purpose: FlexPurpose, token: string, queryId: string): Promise<boolean> {
+    if (state.savingPurpose || state.loading) return false;
+    patch({ savingPurpose: purpose, notice: null, error: null });
     try {
       const { flexCooldownUntil } = await fetchJson<{ flexCooldownUntil: string | null }>("/api/settings/flex-credentials", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token, queryId }),
+        body: JSON.stringify({ purpose, token, queryId }),
       });
-      credentialRevision++;
-      patch({ hasFlexCredentials: true, flexCooldownUntil, error: null, notice: "Flex 凭证已保存到本地 .env" });
+      if (purpose === "nav") {
+        patch({ hasNavCredentials: true, notice: "净值查询配置已保存到本地" });
+      } else {
+        credentialRevision++;
+        patch({ hasFlexCredentials: true, flexCooldownUntil, notice: "持仓分析查询配置已保存到本地" });
+      }
       return true;
     } catch (err) {
       patch({ error: err instanceof Error ? err.message : "保存失败" });
       return false;
+    } finally {
+      patch({ savingPurpose: null });
     }
   },
 

@@ -131,7 +131,10 @@ export class SQLiteRepository implements AnalysisRepository {
   readonly #db: DatabaseSync;
   readonly #archiveDir: string | null;
 
-  constructor(dbPath: string, archiveDir: string | null = null) {
+  readonly #accounts?: readonly string[];
+
+  constructor(dbPath: string, archiveDir: string | null = null, accounts?: readonly string[]) {
+    this.#accounts = accounts && [...accounts];
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     this.#archiveDir = archiveDir;
     if (archiveDir) {
@@ -139,6 +142,15 @@ export class SQLiteRepository implements AnalysisRepository {
     }
     this.#db = new DatabaseSync(dbPath);
     this.#db.exec(SCHEMA_SQL);
+  }
+
+  // Named databases namespace broker IDs by subaccount. Legacy databases keep raw IDs.
+  #key(account: string, id: string): string {
+    return this.#accounts ? JSON.stringify([account, id]) : id;
+  }
+
+  #brokerId(key: string): string {
+    return this.#accounts ? JSON.parse(key)[1] : key;
   }
 
   close(): void {
@@ -159,7 +171,7 @@ export class SQLiteRepository implements AnalysisRepository {
 
   previewFlexXml(xmlInput: string | Uint8Array): ImportPreview {
     const buffer = typeof xmlInput === "string" ? Buffer.from(xmlInput, "utf8") : Buffer.from(xmlInput.buffer, xmlInput.byteOffset, xmlInput.byteLength);
-    const report = parseFlexXml(buffer);
+    const report = parseFlexXml(buffer, this.#accounts);
     const alreadyImported =
       this.#db.prepare("SELECT 1 AS x FROM raw_xml_imports WHERE sha256 = ?").get(report.sha256) !==
       undefined;
@@ -178,7 +190,7 @@ export class SQLiteRepository implements AnalysisRepository {
     const tradeCounts = { total: report.trades.length, new: 0, unchanged: 0, changed: 0 };
     const getTrade = this.#db.prepare("SELECT * FROM trades WHERE trade_id = ?");
     for (const t of report.trades) {
-      const row = getTrade.get(t.tradeId) as RawRow | undefined;
+      const row = getTrade.get(this.#key(t.accountId, t.tradeId)) as RawRow | undefined;
       if (!row) {
         tradeCounts.new += 1;
         day(t.tradeDate).newTrades += 1;
@@ -199,14 +211,14 @@ export class SQLiteRepository implements AnalysisRepository {
       } else {
         tradeCounts.changed += 1;
         day(t.tradeDate).changed += 1;
-        changedRecords.push({ kind: "trade", id: t.tradeId, date: t.tradeDate, symbol: t.symbol, fields });
+        changedRecords.push({ kind: "trade", accountId: t.accountId, id: t.tradeId, date: t.tradeDate, symbol: t.symbol, fields });
       }
     }
 
     const cashCounts = { total: report.cashTransactions.length, new: 0, unchanged: 0, changed: 0 };
     const getCash = this.#db.prepare("SELECT * FROM cash_transactions WHERE transaction_id = ?");
     for (const c of report.cashTransactions) {
-      const row = getCash.get(c.transactionId) as RawRow | undefined;
+      const row = getCash.get(this.#key(c.accountId, c.transactionId)) as RawRow | undefined;
       if (!row) {
         cashCounts.new += 1;
         day(c.reportDate).newCash += 1;
@@ -224,7 +236,7 @@ export class SQLiteRepository implements AnalysisRepository {
       } else {
         cashCounts.changed += 1;
         day(c.reportDate).changed += 1;
-        changedRecords.push({ kind: "cash", id: c.transactionId, date: c.reportDate, symbol: c.symbol, fields });
+        changedRecords.push({ kind: "cash", accountId: c.accountId, id: c.transactionId, date: c.reportDate, symbol: c.symbol, fields });
       }
     }
 
@@ -296,7 +308,7 @@ export class SQLiteRepository implements AnalysisRepository {
   ): ImportSummary {
     const overwrite = options.overwrite === true;
     const buffer = typeof xmlInput === "string" ? Buffer.from(xmlInput, "utf8") : Buffer.from(xmlInput.buffer, xmlInput.byteOffset, xmlInput.byteLength);
-    const report = parseFlexXml(buffer);
+    const report = parseFlexXml(buffer, this.#accounts);
     const archivedPath = this.#archiveXml(buffer, report);
     const nowIso = new Date().toISOString();
 
@@ -432,7 +444,7 @@ export class SQLiteRepository implements AnalysisRepository {
       let tradesUpdated = 0;
       for (const t of report.trades) {
         if (overwrite !== false) {
-          const row = getTrade.get(t.tradeId) as RawRow | undefined;
+          const row = getTrade.get(this.#key(t.accountId, t.tradeId)) as RawRow | undefined;
           if (row) {
             const fields = diffFields(row, {
               account_id: t.accountId,
@@ -448,7 +460,7 @@ export class SQLiteRepository implements AnalysisRepository {
               if (overwrite === null) throw new Error("Unknown historical overwrite decision");
               updateTrade.run(
                 t.accountId, t.tradeDate, t.settleDate, t.quantity, t.tradePrice, t.proceeds,
-                t.ibCommission, t.fifoPnlRealized, t.notes, importId, t.tradeId,
+                t.ibCommission, t.fifoPnlRealized, t.notes, importId, this.#key(t.accountId, t.tradeId),
               );
               tradesUpdated += 1;
             } else {
@@ -458,7 +470,7 @@ export class SQLiteRepository implements AnalysisRepository {
           }
         }
         const res = insertTrade.run(
-          t.tradeId,
+          this.#key(t.accountId, t.tradeId),
           t.accountId,
           t.tradeDate,
           t.settleDate,
@@ -500,7 +512,7 @@ export class SQLiteRepository implements AnalysisRepository {
       let cashTxUpdated = 0;
       for (const tx of report.cashTransactions) {
         if (overwrite !== false) {
-          const row = getCash.get(tx.transactionId) as RawRow | undefined;
+          const row = getCash.get(this.#key(tx.accountId, tx.transactionId)) as RawRow | undefined;
           if (row) {
             const fields = diffFields(row, {
               account_id: tx.accountId,
@@ -513,7 +525,7 @@ export class SQLiteRepository implements AnalysisRepository {
               if (overwrite === null) throw new Error("Unknown historical overwrite decision");
               updateCash.run(
                 tx.accountId, tx.reportDate, tx.txType, tx.amount, tx.description, importId,
-                tx.transactionId,
+                this.#key(tx.accountId, tx.transactionId),
               );
               cashTxUpdated += 1;
             } else {
@@ -523,7 +535,7 @@ export class SQLiteRepository implements AnalysisRepository {
           }
         }
         const res = insertCash.run(
-          tx.transactionId,
+          this.#key(tx.accountId, tx.transactionId),
           tx.accountId,
           tx.reportDate,
           tx.txType,
@@ -547,7 +559,7 @@ export class SQLiteRepository implements AnalysisRepository {
     if (!this.#archiveDir || !item.filePath) throw new Error("Missing archive");
     const file = path.join(this.#archiveDir, path.basename(item.filePath));
     if (!fs.lstatSync(file).isFile()) throw new Error("Invalid archive");
-    const report = parseFlexXml(fs.readFileSync(file));
+    const report = parseFlexXml(fs.readFileSync(file), this.#accounts, "replay");
     if (report.sha256 !== item.sha256) throw new Error("Archive mismatch");
     return report;
   }
@@ -567,8 +579,8 @@ export class SQLiteRepository implements AnalysisRepository {
       const positions = new Set(this.#db.prepare(
         "DELETE FROM position_snapshots WHERE import_id = ? RETURNING snapshot_date, account_id, conid",
       ).all(importId).map(r => JSON.stringify([r.snapshot_date, r.account_id, r.conid])));
-      const trades = new Set(removed.trades.map(t => t.tradeId));
-      const cash = new Set(removed.cashTransactions.map(t => t.transactionId));
+      const trades = new Set(removed.trades.map(t => this.#key(t.accountId, t.tradeId)));
+      const cash = new Set(removed.cashTransactions.map(t => this.#key(t.accountId, t.transactionId)));
       const removeTrade = this.#db.prepare("DELETE FROM trades WHERE trade_id = ? RETURNING import_id");
       const removeCash = this.#db.prepare("DELETE FROM cash_transactions WHERE transaction_id = ? RETURNING import_id");
       const retainedTrades = new Set<string>();
@@ -583,14 +595,14 @@ export class SQLiteRepository implements AnalysisRepository {
       for (const item of imports.reverse()) {
         if (item.importId === importId || !(positions.size || trades.size || cash.size)) continue;
         const report = this.#readArchive(item);
-        for (const t of report.trades) retainedTrades.delete(t.tradeId);
-        for (const t of report.cashTransactions) retainedCash.delete(t.transactionId);
+        for (const t of report.trades) retainedTrades.delete(this.#key(t.accountId, t.tradeId));
+        for (const t of report.cashTransactions) retainedCash.delete(this.#key(t.accountId, t.transactionId));
         const saved = this.getSetting(`import_overwrite:${item.importId}`);
         this.#applyReport({
           ...report,
           positions: report.positions.filter(p => positions.has(JSON.stringify([p.snapshotDate, p.accountId, p.conid]))),
-          trades: report.trades.filter(t => trades.has(t.tradeId)),
-          cashTransactions: report.cashTransactions.filter(t => cash.has(t.transactionId)),
+          trades: report.trades.filter(t => trades.has(this.#key(t.accountId, t.tradeId))),
+          cashTransactions: report.cashTransactions.filter(t => cash.has(this.#key(t.accountId, t.transactionId))),
         }, item.importId, saved === "1" ? true : saved === "0" ? false : null);
       }
       if (retainedTrades.size || retainedCash.size) throw new Error("Missing surviving transaction");
@@ -667,7 +679,7 @@ export class SQLiteRepository implements AnalysisRepository {
     const rows = (sinceDate ? stmt.all(sinceDate) : stmt.all()) as RawRow[];
 
     return rows.map((row) => ({
-      tradeId: String(row.trade_id),
+      tradeId: this.#brokerId(String(row.trade_id)),
       accountId: String(row.account_id),
       tradeDate: String(row.trade_date),
       settleDate: row.settle_date === null ? null : String(row.settle_date),
@@ -700,7 +712,7 @@ export class SQLiteRepository implements AnalysisRepository {
     const rows = (sinceDate ? stmt.all(sinceDate) : stmt.all()) as RawRow[];
 
     return rows.map((row) => ({
-      transactionId: String(row.transaction_id),
+      transactionId: this.#brokerId(String(row.transaction_id)),
       accountId: String(row.account_id),
       reportDate: String(row.report_date),
       txType: String(row.tx_type),

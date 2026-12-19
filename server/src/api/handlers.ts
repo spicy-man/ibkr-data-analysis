@@ -17,6 +17,7 @@ export interface ApiContext {
   readonly repo: AnalysisRepository;
   config: AppConfig;
   readonly envPath?: string;
+  invalidateLedgerPreviews?: () => void;
   pendingImports?: Map<string, PendingImport>;
   readonly flexFetch?: () => Promise<Buffer>;
 }
@@ -105,6 +106,8 @@ export async function handleHealth(ctx: ApiContext): Promise<ApiResult> {
     body: {
       ok: true,
       host: ctx.config.host,
+      hasNavCredentials: Boolean(ctx.config.navToken && ctx.config.navQueryId &&
+        /^[A-Za-z0-9]+$/.test(ctx.config.navToken) && /^\d+$/.test(ctx.config.navQueryId)),
       hasFlexCredentials:
         Boolean(ctx.config.flexToken && ctx.config.flexToken !== "your_flex_token_here") &&
         Boolean(ctx.config.flexQueryId && ctx.config.flexQueryId !== "your_flex_query_id_here"),
@@ -194,6 +197,7 @@ export async function handleDeleteImport(ctx: ApiContext, id: string, body: unkn
     if (!await ctx.repo.deleteImport(Number(id), sha)) {
       return { status: 404, body: { error: "导入记录已变更，请刷新后重试" } };
     }
+    ctx.invalidateLedgerPreviews?.();
     for (const [key, pending] of ctx.pendingImports ?? []) {
       if (pending.owner === ctx.repo) ctx.pendingImports?.delete(key);
     }
@@ -250,32 +254,65 @@ export async function handleSyncFlex(ctx: ApiContext): Promise<ApiResult> {
 }
 
 function upsertEnvVar(content: string, key: string, value: string): string {
-  const re = new RegExp(`^${key}=.*$`, "m");
+  const re = new RegExp(`^[ \\t]*${key}[ \\t]*=.*$`, "gm");
   const line = `${key}=${value}`;
   if (re.test(content)) return content.replace(re, () => line);
   return content + (content === "" || content.endsWith("\n") ? "" : "\n") + line + "\n";
 }
 
+// Tabs share a repository and credential file. Never interleave a second save
+// with an asynchronous cooldown reset or its rollback.
+const saving = new WeakSet<AnalysisRepository>();
+
 export async function handleSaveFlexCredentials(ctx: ApiContext, body: unknown): Promise<ApiResult> {
-  const b = (body ?? {}) as { token?: unknown; queryId?: unknown };
+  if (saving.has(ctx.repo)) return { status: 409, body: { error: "当前账本正在保存配置，请稍后重试" } };
+  saving.add(ctx.repo);
+  try {
+    return await saveCredentials(ctx, body);
+  } finally {
+    saving.delete(ctx.repo);
+  }
+}
+
+function writeCredentials(file: string, content: string): void {
+  const temp = file + "." + crypto.randomUUID() + ".tmp";
+  try {
+    fs.writeFileSync(temp, content, { mode: 0o600, flag: "wx" });
+    fs.renameSync(temp, file);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
+async function saveCredentials(ctx: ApiContext, body: unknown): Promise<ApiResult> {
+  const b = (body ?? {}) as { purpose?: unknown; token?: unknown; queryId?: unknown };
   const token = typeof b.token === "string" ? b.token.trim() : "";
   const queryId = typeof b.queryId === "string" ? b.queryId.trim() : "";
   if (!/^[A-Za-z0-9]+$/.test(token) || !/^\d+$/.test(queryId)) {
     return { status: 400, body: { error: "Token 须为字母数字，Query ID 须为纯数字" } };
   }
+  // Older clients omitted purpose and only supported analysis.
+  const purpose = b.purpose === undefined ? "analysis" : b.purpose;
+  if (purpose !== "analysis" && purpose !== "nav") {
+    return { status: 400, body: { error: "未知的 Flex 查询用途" } };
+  }
+  const existing = ctx.envPath && fs.existsSync(ctx.envPath) ? fs.readFileSync(ctx.envPath, "utf8") : "";
+  const prefix = purpose === "nav" ? "IBKR_NAV_FLEX_" : "IBKR_FLEX_";
+  let next = upsertEnvVar(existing, prefix + "TOKEN", token);
+  next = upsertEnvVar(next, prefix + "QUERY_ID", queryId);
+  if (purpose === "nav") {
+    if (ctx.envPath) writeCredentials(ctx.envPath, next);
+    ctx.config = { ...ctx.config, navToken: token, navQueryId: queryId };
+    return { status: 200, body: { ok: true } };
+  }
   const changed = queryId !== ctx.config.flexQueryId;
   const flexCooldownUntil = changed ? null : await activeCooldownUntil(ctx);
-  const existing = ctx.envPath && fs.existsSync(ctx.envPath) ? fs.readFileSync(ctx.envPath, "utf8") : "";
-  if (ctx.envPath) {
-    let next = upsertEnvVar(existing, "IBKR_FLEX_TOKEN", token);
-    next = upsertEnvVar(next, "IBKR_FLEX_QUERY_ID", queryId);
-    fs.writeFileSync(ctx.envPath, next, { mode: 0o600 });
-  }
+  if (ctx.envPath) writeCredentials(ctx.envPath, next);
   if (changed) {
     try {
       await ctx.repo.setSetting(COOLDOWN_SETTING_KEY, "");
     } catch {
-      if (ctx.envPath) fs.writeFileSync(ctx.envPath, existing, { mode: 0o600 });
+      if (ctx.envPath) writeCredentials(ctx.envPath, existing);
       return { status: 500, body: { error: "重置冷却失败，请重试" } };
     }
   }

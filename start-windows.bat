@@ -19,7 +19,7 @@ if %NODE_MAJOR% LSS 24 (
   exit /b 1
 )
 
-if not exist "node_modules" (
+if not exist "node_modules\saxes" (
   echo 首次运行，正在安装本地依赖 (npm install)...
   call npm install
   if errorlevel 1 (
@@ -28,21 +28,10 @@ if not exist "node_modules" (
   )
 )
 
-if not exist "web\dist\index.html" (
-  echo 正在构建本地 Web 仪表盘 (npm run build:web)...
-  call npm run build:web
-  if errorlevel 1 (
-    pause
-    exit /b 1
-  )
-)
-
-if not exist "data\ibkr.db" (
-  if exist "data\*.xml" (
-    echo 检测到 data\ 目录下有历史 XML，正在首次幂等导入...
-    node server/src/cli.ts import data/*.xml
-  )
-)
+call npm run build:web
+if errorlevel 1 exit /b 1
+node server/src/cli.ts bootstrap
+if errorlevel 1 exit /b 1
 
 if "%IBKR_HOST%"=="" set IBKR_HOST=127.0.0.1
 if "%IBKR_PORT%"=="" set IBKR_PORT=8000
