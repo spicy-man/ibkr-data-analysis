@@ -7,30 +7,19 @@ on:
     branches: [main]
 
 jobs:
-  privacy-and-backend:
+  privacy-and-server:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
         with:
-          python-version: "3.11"
+          node-version: "24"
 
-      - name: Run privacy gate
-        run: python3 scripts/check_no_sensitive_data.py
+      - name: Run privacy and React useEffect guard
+        run: node scripts/check-no-sensitive-data.mjs
 
-      - name: Install dependencies
-        run: |
-          python3 -m pip install --upgrade pip
-          pip install -e ".[dev]"
-
-      - name: Lint (ruff)
-        run: ruff check .
-
-      - name: Typecheck (mypy)
-        run: mypy src tests scripts
-
-      - name: Run tests (pytest)
-        run: pytest -q
+      - name: Run Node.js core tests
+        run: node --test server/test/*.test.ts

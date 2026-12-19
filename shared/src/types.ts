@@ -1,0 +1,181 @@
+export type AssetCategory = "STK" | "OPT";
+
+export type ImportSourceType = "manual_file" | "flex_api";
+
+export type PositionDirection = "LONG" | "SHORT" | "FLAT";
+
+export interface ParsedWarning {
+  readonly accountId: string;
+  readonly section: string;
+  readonly reason: string;
+  readonly symbol: string | null;
+  readonly currency: string | null;
+  readonly rawId: string | null;
+}
+
+export interface PositionSnapshot {
+  readonly snapshotDate: string;
+  readonly accountId: string;
+  readonly assetCategory: AssetCategory;
+  readonly conid: string;
+  readonly underlyingConid: string;
+  readonly symbol: string;
+  readonly underlyingSymbol: string;
+  readonly quantity: string;
+  readonly costBasisMoney: string;
+  readonly costBasisPrice: string;
+  readonly markPrice: string;
+  readonly marketValue: string;
+  readonly fifoPnlUnrealized: string;
+  readonly currency: string;
+  readonly putCall: string | null;
+  readonly strike: string | null;
+  readonly expiry: string | null;
+  readonly multiplier: string;
+}
+
+export interface TradeRecord {
+  readonly tradeId: string;
+  readonly accountId: string;
+  readonly tradeDate: string;
+  readonly settleDate: string | null;
+  readonly assetCategory: AssetCategory;
+  readonly conid: string;
+  readonly underlyingConid: string;
+  readonly symbol: string;
+  readonly underlyingSymbol: string;
+  readonly buySell: string;
+  readonly openClose: string;
+  readonly quantity: string;
+  readonly tradePrice: string;
+  readonly proceeds: string;
+  readonly ibCommission: string;
+  readonly fifoPnlRealized: string;
+  readonly notes: string;
+  readonly transactionType: string;
+  readonly currency: string;
+}
+
+export interface CashTransactionRecord {
+  readonly transactionId: string;
+  readonly accountId: string;
+  readonly reportDate: string;
+  readonly txType: string;
+  readonly conid: string | null;
+  readonly underlyingConid: string | null;
+  readonly symbol: string;
+  readonly amount: string;
+  readonly currency: string;
+  readonly description: string;
+}
+
+export interface ParsedFlexReport {
+  readonly sha256: string;
+  readonly queryName: string;
+  readonly generatedAt: string;
+  readonly accountIds: readonly string[];
+  readonly statementFrom: string | null;
+  readonly statementTo: string | null;
+  readonly positions: readonly PositionSnapshot[];
+  readonly trades: readonly TradeRecord[];
+  readonly cashTransactions: readonly CashTransactionRecord[];
+  readonly warnings: readonly ParsedWarning[];
+}
+
+export interface ImportSummary {
+  readonly importId: number;
+  readonly sha256: string;
+  readonly alreadyImported: boolean;
+  readonly accountIds: readonly string[];
+  readonly positionsUpserted: number;
+  readonly tradesInserted: number;
+  readonly tradesSkipped: number;
+  readonly cashTxInserted: number;
+  readonly cashTxSkipped: number;
+  readonly warnings: readonly ParsedWarning[];
+}
+
+export interface ImportRecord {
+  readonly importId: number;
+  readonly sha256: string;
+  readonly sourceType: ImportSourceType;
+  readonly importedAt: string;
+  readonly queryName: string;
+  readonly statementFrom: string | null;
+  readonly statementTo: string | null;
+  readonly filePath: string | null;
+  readonly accountIds: readonly string[];
+}
+
+export interface MergedPositionRow {
+  readonly underlyingConid: string;
+  readonly underlyingSymbol: string;
+  readonly accounts: readonly string[];
+  readonly openQty: string;
+  readonly direction: PositionDirection;
+  readonly bookCostTotal: string;
+  readonly bookUnitCost: string | null;
+  readonly markPrice: string | null;
+  readonly marketValue: string;
+  readonly unrealizedPnl: string;
+  readonly stockRealizedPnl: string;
+  readonly optionRealizedPnl: string;
+  readonly dividends: string;
+  readonly withholdingTax: string;
+  readonly stockOtherFees: string;
+  readonly totalCommissions: string;
+  readonly netDilutionOffset: string;
+  readonly dilutedTotalCost: string;
+  readonly dilutedUnitCost: string | null;
+  readonly openOptions: readonly PositionSnapshot[];
+  readonly tradeCount: number;
+  readonly cashEventCount: number;
+}
+
+export interface PortfolioSummary {
+  readonly cutoffDate: string | null;
+  readonly asOfDate: string | null;
+  readonly openPositions: readonly MergedPositionRow[];
+  readonly closedOrOptionOnly: readonly MergedPositionRow[];
+  readonly totalBookCost: string;
+  readonly totalMarketValue: string;
+  readonly totalUnrealizedPnl: string;
+  readonly totalStockRealizedPnl: string;
+  readonly totalOptionRealizedPnl: string;
+  readonly totalDividends: string;
+  readonly totalWithholdingTax: string;
+  readonly totalStockOtherFees: string;
+  readonly totalDilutedCost: string;
+  readonly accountLevelFees: string;
+  readonly accountLevelInterest: string;
+  readonly accountLevelDeposits: string;
+}
+
+export interface DailyCalendarEntry {
+  readonly eventDate: string;
+  readonly tradeCount: number;
+  readonly stockRealizedPnl: string;
+  readonly optionRealizedPnl: string;
+  readonly commissions: string;
+  readonly dividends: string;
+  readonly withholdingTax: string;
+  readonly otherFees: string;
+  readonly interest: string;
+  readonly depositsWithdrawals: string;
+  readonly symbols: readonly string[];
+}
+
+export interface SymbolLedgerEvent {
+  readonly eventDate: string;
+  readonly eventId: string;
+  readonly accountId: string;
+  readonly source: "TRADE" | "CASH";
+  readonly category: string;
+  readonly symbol: string;
+  readonly description: string;
+  readonly quantity: string | null;
+  readonly price: string | null;
+  readonly commission: string;
+  readonly realizedPnlOrCash: string;
+  readonly notes: string;
+}

@@ -1,0 +1,26 @@
+{
+  "name": "ibkr-data-analysis",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first IBKR multi-account (U1+U2) portfolio and diluted cost basis tracker (Node.js + Express + React)",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "check:guard": "node scripts/check-no-sensitive-data.mjs",
+    "test:server": "node --test server/test/*.test.ts",
+    "test": "npm run check:guard && npm run test:server",
+    "dev:server": "node server/src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "build:web": "vite build --config web/vite.config.ts"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.0"
+  }
+}
