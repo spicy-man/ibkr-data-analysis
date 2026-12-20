@@ -15,6 +15,7 @@ type ColumnId =
 interface ColumnDef {
   id: ColumnId;
   label: string;
+  align?: "left" | "center" | "right";
   cell: (row: MergedPositionRow, openSim: (conid: string, mode?: SimMode) => void) => { className?: string; node: ReactNode };
 }
 
@@ -78,8 +79,9 @@ const COLUMNS: readonly ColumnDef[] = [
   {
     id: "symbol",
     label: "标的",
+    align: "left",
     cell: row => ({
-      className: "symbol-cell",
+      className: "symbol-cell left",
       node: (
         <>
           {row.underlyingSymbol}
@@ -91,8 +93,9 @@ const COLUMNS: readonly ColumnDef[] = [
   {
     id: "direction",
     label: "方向",
+    align: "center",
     cell: row => ({
-      className: "direction-cell",
+      className: "direction-cell center",
       node: (
         <span className={row.direction === "LONG" ? "badge badge-long" : row.direction === "SHORT" ? "badge badge-short" : "badge"}>
           {row.direction}
@@ -137,12 +140,29 @@ const COLUMNS: readonly ColumnDef[] = [
   { id: "netDividend", label: "净股息(含扣税)", cell: row => ({ className: pnlClassName(netDividendOf(row)), node: formatSignedMoney(netDividendOf(row)) }) },
   { id: "dilutionOffset", label: "净摊薄总额", cell: row => ({ className: pnlClassName(row.netDilutionOffset), node: formatSignedMoney(row.netDilutionOffset) }) },
   { id: "unrealized", label: "未实现盈亏", cell: row => ({ className: pnlClassName(row.unrealizedPnl), node: formatSignedMoney(row.unrealizedPnl) }) },
-  { id: "zeroCost", label: "零成本保留", cell: renderZeroCostCell },
-  { id: "accounts", label: "账号", cell: row => ({ className: "muted wrap-cell", node: row.accounts.join(" + ") }) },
+  { id: "zeroCost", label: "零成本保留", align: "center", cell: renderZeroCostCell },
+  { id: "accounts", label: "账号", align: "left", cell: row => ({ className: "muted left wrap-cell", node: row.accounts.join(" + ") }) },
 ];
 
 const DEFAULT_ORDER: readonly ColumnId[] = COLUMNS.map(c => c.id);
+const CORE_OPEN_COLUMNS: readonly ColumnId[] = [
+  "symbol", "direction", "dilutedUnit", "bookUnit", "mark", "qty", "marketValue", "navWeight", "unrealized", "zeroCost",
+];
+const CLOSED_COLUMNS: readonly ColumnId[] = [
+  "symbol", "stockPnl", "optionPnl", "netDividend", "dilutionOffset", "accounts",
+];
 const ORDER_KEY = "positionColumnOrder";
+const VIEW_MODE_KEY = "positionViewMode";
+
+type PositionViewMode = "core" | "full";
+
+function loadViewMode(): PositionViewMode {
+  try {
+    return localStorage.getItem(VIEW_MODE_KEY) === "full" ? "full" : "core";
+  } catch {
+    return "core";
+  }
+}
 
 function loadOrder(): ColumnId[] {
   try {
@@ -177,71 +197,142 @@ function moveColumn(order: readonly ColumnId[], from: ColumnId, to: ColumnId): C
 
 function PositionTable({
   rows,
+  variant,
   emptyText,
   onSelect,
   onSimulate,
 }: {
   rows: readonly MergedPositionRow[];
+  variant: "open" | "closed";
   emptyText: string;
   onSelect: (conid: string, symbol: string) => void;
   onSimulate: (conid: string, mode?: SimMode) => void;
 }) {
   const [order, setOrder] = useState<ColumnId[]>(loadOrder);
+  const [viewMode, setViewMode] = useState<PositionViewMode>(loadViewMode);
   const [dragging, setDragging] = useState<ColumnId | null>(null);
   if (rows.length === 0) return <div className="empty-state">{emptyText}</div>;
 
-  const commit = (next: ColumnId[]) => {
+  const commitOrder = (next: ColumnId[]) => {
     setOrder(next);
     try { localStorage.setItem(ORDER_KEY, JSON.stringify(next)); } catch { /* 无法持久化时仅本次生效 */ }
   };
-  const shift = (id: ColumnId, delta: number) => {
-    const target = order[order.indexOf(id) + delta];
-    if (target) commit(moveColumn(order, id, target));
+  const commitView = (next: PositionViewMode) => {
+    setViewMode(next);
+    try { localStorage.setItem(VIEW_MODE_KEY, next); } catch { /* 无法持久化时仅本次生效 */ }
   };
-  const columns = order.map(id => COLUMNS.find(c => c.id === id)!);
+  const shift = (id: ColumnId, delta: number) => {
+    const visibleIds = columns.map(c => c.id);
+    const target = visibleIds[visibleIds.indexOf(id) + delta];
+    if (target) commitOrder(moveColumn(order, id, target));
+  };
+
+  const allowedIds =
+    variant === "closed"
+      ? CLOSED_COLUMNS
+      : viewMode === "core"
+        ? CORE_OPEN_COLUMNS
+        : DEFAULT_ORDER;
+  const visibleOrder = order.filter(id => allowedIds.includes(id));
+  const columns = visibleOrder.map(id => COLUMNS.find(c => c.id === id)!);
   const customized = order.some((id, index) => id !== DEFAULT_ORDER[index]);
 
   return (
-    <div className="table-wrap" tabIndex={0} role="region" aria-label="持仓数据表">
+    <>
       <div className="table-tools">
-        <span className="muted">拖动表头或点 ‹ › 调整列顺序</span>
-        {customized && <button className="btn" onClick={() => commit([...DEFAULT_ORDER])}>恢复默认列序</button>}
-      </div>
-      <table className="position-table">
-        <thead>
-          <tr>
-            {columns.map(column => (
-              <th
-                key={column.id}
-                scope="col"
-                className={`draggable-th${dragging === column.id ? " dragging" : ""}`}
-                draggable
-                onDragStart={() => setDragging(column.id)}
-                onDragEnd={() => setDragging(null)}
-                onDragOver={e => e.preventDefault()}
-                onDrop={() => { if (dragging) commit(moveColumn(order, dragging, column.id)); setDragging(null); }}
+        <div className="table-tools-left">
+          {variant === "open" && (
+            <div className="view-seg" role="tablist" aria-label="持仓列视图">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === "core"}
+                className={viewMode === "core" ? "active" : ""}
+                onClick={() => commitView("core")}
               >
-                <span className="th-inner">
-                  <button className="th-move" aria-label={`${column.label} 左移`} onClick={() => shift(column.id, -1)}>‹</button>
-                  <span>{column.label}</span>
-                  <button className="th-move" aria-label={`${column.label} 右移`} onClick={() => shift(column.id, 1)}>›</button>
-                </span>
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(row => (
-            <tr key={row.underlyingConid} className="clickable" onClick={() => onSelect(row.underlyingConid, row.underlyingSymbol)}>
-              {columns.map(column => {
-                const { className, node } = column.cell(row, onSimulate);
-                return <td key={column.id} className={className}>{node}</td>;
+                核心视图 ({CORE_OPEN_COLUMNS.length} 列)
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === "full"}
+                className={viewMode === "full" ? "active" : ""}
+                onClick={() => commitView("full")}
+              >
+                完整拆解 ({DEFAULT_ORDER.length} 列)
+              </button>
+            </div>
+          )}
+          <span className="muted">点击行查看摊薄明细 · 拖动表头可调整列序</span>
+        </div>
+        <div className="table-tools-right">
+          {customized && <button type="button" className="btn" onClick={() => commitOrder([...DEFAULT_ORDER])}>恢复默认列序</button>}
+        </div>
+      </div>
+      <div className="table-wrap" tabIndex={0} role="region" aria-label="持仓数据表">
+        <table className="position-table">
+          <thead>
+            <tr>
+              {columns.map((column, idx) => {
+                const isSticky = idx === 0 && column.id === "symbol";
+                const alignCls = column.align === "left" ? " left" : column.align === "center" ? " center" : "";
+                return (
+                  <th
+                    key={column.id}
+                    scope="col"
+                    className={`draggable-th${alignCls}${isSticky ? " sticky-col" : ""}${dragging === column.id ? " dragging" : ""}`}
+                    draggable
+                    onDragStart={() => setDragging(column.id)}
+                    onDragEnd={() => setDragging(null)}
+                    onDragOver={e => e.preventDefault()}
+                    onDrop={() => { if (dragging) commitOrder(moveColumn(order, dragging, column.id)); setDragging(null); }}
+                  >
+                    {idx > 0 && (
+                      <button
+                        type="button"
+                        className="th-move th-move-left"
+                        draggable={false}
+                        aria-label={`${column.label} 左移`}
+                        onMouseDown={e => e.stopPropagation()}
+                        onClick={() => shift(column.id, -1)}
+                      >
+                        ‹
+                      </button>
+                    )}
+                    <span className="th-inner"><span>{column.label}</span></span>
+                    {idx < columns.length - 1 && (
+                      <button
+                        type="button"
+                        className="th-move th-move-right"
+                        draggable={false}
+                        aria-label={`${column.label} 右移`}
+                        onMouseDown={e => e.stopPropagation()}
+                        onClick={() => shift(column.id, 1)}
+                      >
+                        ›
+                      </button>
+                    )}
+                  </th>
+                );
               })}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {rows.map(row => (
+              <tr key={row.underlyingConid} className="clickable" onClick={() => onSelect(row.underlyingConid, row.underlyingSymbol)}>
+                {columns.map((column, idx) => {
+                  const { className, node } = column.cell(row, onSimulate);
+                  const isSticky = idx === 0 && column.id === "symbol";
+                  const alignCls = column.align === "center" ? "center" : column.align === "left" ? "left" : "";
+                  const fullClass = [className, alignCls, isSticky ? "sticky-col" : ""].filter(Boolean).join(" ") || undefined;
+                  return <td key={column.id} className={fullClass}>{node}</td>;
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -300,6 +391,14 @@ export function App({
       ]
     : [];
 
+  const pageTitles: Record<ActiveTab, string> = {
+    open: "持仓与真实摊薄成本",
+    rebalance: "组合调仓计划",
+    closed: "已清仓 / 纯期权收益",
+    calendar: "日历流水",
+    imports: "导入记录",
+  };
+
   return (
     <div className="app-shell">
       <aside className="app-sidebar">
@@ -334,8 +433,8 @@ export function App({
 
       <main className="app-main">
         <header className="page-header">
-          <div>
-            <h1>持仓与真实摊薄成本</h1>
+          <div className="page-header-title">
+            <h1>{pageTitles[state.activeTab]}</h1>
             <p className="subtitle">{selected ? selected.accountIds.join("、") : "本地独立账本"} · USD 美股 · 本地数据存储</p>
           </div>
           <div className="header-actions">
@@ -439,7 +538,7 @@ export function App({
           </div>
         )}
 
-        {portfolio && state.activeTab !== "rebalance" && (
+        {portfolio && (state.activeTab === "open" || state.activeTab === "closed") && (
           <section className="kpi-grid">
             {kpis.map(k => (
               <div key={k.label} className="kpi-card">
@@ -463,73 +562,82 @@ export function App({
               <div className="empty-state">正在加载本地账本...</div>
             ) : state.activeTab === "open" || state.activeTab === "closed" ? (
               <PositionTable
+                variant={state.activeTab}
                 rows={(state.activeTab === "open" ? portfolio?.openPositions : portfolio?.closedOrOptionOnly) ?? []}
                 emptyText={state.activeTab === "open" ? "暂无当前合并持仓，请先点击右上角「导入历史 XML」。" : "当前起始日之后没有已清仓或纯期权收益标的。"}
                 onSelect={(conid, sym) => void dashboardStore.openLedger(conid, sym)}
                 onSimulate={(conid, mode) => dashboardStore.openSimulation(conid, mode)}
               />
             ) : state.activeTab === "calendar" ? (
-              <div className="table-wrap" tabIndex={0} role="region" aria-label="日历流水表">
-                <table>
-                  <thead>
-                    <tr>
-                      <th scope="col">日期</th><th scope="col">成交笔数</th><th scope="col">正股已实现</th>
-                      <th scope="col">期权已实现</th><th scope="col">佣金(仅展示)</th><th scope="col">股息</th>
-                      <th scope="col">预扣税</th><th scope="col">利息/其他费</th><th scope="col">涉及标的</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {state.calendar.map(entry => (
-                      <tr key={entry.eventDate}>
-                        <td><strong>{entry.eventDate}</strong></td>
-                        <td>{entry.tradeCount}</td>
-                        <td className={pnlClassName(entry.stockRealizedPnl)}>{formatSignedMoney(entry.stockRealizedPnl)}</td>
-                        <td className={pnlClassName(entry.optionRealizedPnl)}>{formatSignedMoney(entry.optionRealizedPnl)}</td>
-                        <td className="muted">{formatSignedMoney(entry.commissions)}</td>
-                        <td className={pnlClassName(entry.dividends)}>{formatSignedMoney(entry.dividends)}</td>
-                        <td className={pnlClassName(entry.withholdingTax)}>{formatSignedMoney(entry.withholdingTax)}</td>
-                        <td className={pnlClassName(entry.interest)}>{formatSignedMoney(String(Number(entry.interest) + Number(entry.otherFees)))}</td>
-                        <td className="muted">{entry.symbols.join(", ")}</td>
+              state.calendar.length === 0 ? (
+                <div className="empty-state">暂无日历流水记录，请先导入历史 XML 或同步持仓分析。</div>
+              ) : (
+                <div className="table-wrap" tabIndex={0} role="region" aria-label="日历流水表">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col" className="left">日期</th><th scope="col">成交笔数</th><th scope="col">正股已实现</th>
+                        <th scope="col">期权已实现</th><th scope="col">佣金(仅展示)</th><th scope="col">股息</th>
+                        <th scope="col">预扣税</th><th scope="col">利息/其他费</th><th scope="col" className="left">涉及标的</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {state.calendar.map(entry => (
+                        <tr key={entry.eventDate}>
+                          <td className="left"><strong>{entry.eventDate}</strong></td>
+                          <td>{entry.tradeCount}</td>
+                          <td className={pnlClassName(entry.stockRealizedPnl)}>{formatSignedMoney(entry.stockRealizedPnl)}</td>
+                          <td className={pnlClassName(entry.optionRealizedPnl)}>{formatSignedMoney(entry.optionRealizedPnl)}</td>
+                          <td className="muted">{formatSignedMoney(entry.commissions)}</td>
+                          <td className={pnlClassName(entry.dividends)}>{formatSignedMoney(entry.dividends)}</td>
+                          <td className={pnlClassName(entry.withholdingTax)}>{formatSignedMoney(entry.withholdingTax)}</td>
+                          <td className={pnlClassName(entry.interest)}>{formatSignedMoney(String(Number(entry.interest) + Number(entry.otherFees)))}</td>
+                          <td className="muted left symbols-cell">{entry.symbols.join(", ")}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
             ) : (
-              <div className="table-wrap" tabIndex={0} role="region" aria-label="导入记录表">
-                <table>
-                  <thead>
-                    <tr>
-                      <th scope="col">导入 ID</th><th scope="col">来源</th><th scope="col">查询名称</th>
-                      <th scope="col">日期区间</th><th scope="col">导入时间</th><th scope="col">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {state.imports.map(imp => (
-                      <tr key={imp.importId}>
-                        <td>#{imp.importId}</td>
-                        <td>{imp.sourceType}</td>
-                        <td>{imp.queryName || "--"}</td>
-                        <td>{imp.statementFrom ?? "--"} ~ {imp.statementTo ?? "--"}</td>
-                        <td className="muted">{imp.importedAt.slice(0, 19).replace("T", " ")}</td>
-                        <td>
-                          <button
-                            className="btn neg"
-                            disabled={state.deleting || state.loading || state.importing || state.syncing || state.syncingEquity || state.previewQueue.length > 0}
-                            onClick={() => {
-                              if (window.confirm(`删除导入 #${imp.importId}（${imp.statementFrom ?? "--"} 至 ${imp.statementTo ?? "--"}）？\n\n将删除数据库中该次导入的独有成交、现金流水及持仓快照，并按其他报表恢复重叠数据。原始 XML 会保留。此操作无法一键撤销。`)) {
-                                void dashboardStore.deleteImport(imp);
-                              }
-                            }}
-                          >
-                            删除
-                          </button>
-                        </td>
+              state.imports.length === 0 ? (
+                <div className="empty-state">暂无导入记录，点击右上角「导入历史 XML」开始。</div>
+              ) : (
+                <div className="table-wrap" tabIndex={0} role="region" aria-label="导入记录表">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col" className="left">导入 ID</th><th scope="col" className="left">来源</th><th scope="col" className="left">查询名称</th>
+                        <th scope="col" className="left">日期区间</th><th scope="col" className="left">导入时间</th><th scope="col" className="center">操作</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {state.imports.map(imp => (
+                        <tr key={imp.importId}>
+                          <td className="left">#{imp.importId}</td>
+                          <td className="left">{imp.sourceType}</td>
+                          <td className="left">{imp.queryName || "--"}</td>
+                          <td className="left">{imp.statementFrom ?? "--"} ~ {imp.statementTo ?? "--"}</td>
+                          <td className="muted left">{imp.importedAt.slice(0, 19).replace("T", " ")}</td>
+                          <td className="center">
+                            <button
+                              className="btn btn-danger-ghost"
+                              disabled={state.deleting || state.loading || state.importing || state.syncing || state.syncingEquity || state.previewQueue.length > 0}
+                              onClick={() => {
+                                if (window.confirm(`删除导入 #${imp.importId}（${imp.statementFrom ?? "--"} 至 ${imp.statementTo ?? "--"}）？\n\n将删除数据库中该次导入的独有成交、现金流水及持仓快照，并按其他报表恢复重叠数据。原始 XML 会保留。此操作无法一键撤销。`)) {
+                                  void dashboardStore.deleteImport(imp);
+                                }
+                              }}
+                            >
+                              删除
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
             )}
           </section>
         )}
@@ -574,7 +682,7 @@ export function App({
                           <tr key={JSON.stringify([ev.accountId, ev.source, ev.eventId])}>
                             <td className="left">{ev.eventDate}<div className="muted">{ev.accountId}</div></td>
                             <td className="left">{ev.category}</td>
-                            <td className="left">
+                            <td className="left desc-cell">
                               {ev.symbol} <span className="muted">{ev.description}</span>
                               {ev.notes && <span className="badge">{ev.notes}</span>}
                             </td>

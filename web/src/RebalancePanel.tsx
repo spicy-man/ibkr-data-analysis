@@ -192,6 +192,7 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
     {
       label: endingCashNeg ? "资金池净缺口" : "调仓后现金结余",
       valueClass: endingCashNeg ? "neg" : "pos",
+      cardClass: endingCashNeg ? "kpi-card-warn" : "",
       value: signedMoney2(planResult.cash.endingCash),
       sub: endingCashNeg
         ? "需补充资金或增加卖出释放"
@@ -202,6 +203,7 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
     {
       label: "过程峰值资金缺口",
       valueClass: planResult.cash.peakDeficit > ZERO ? "neg" : "",
+      cardClass: planResult.cash.peakDeficit > ZERO ? "kpi-card-warn" : "",
       value: planResult.cash.peakDeficit > ZERO ? `-${money2(planResult.cash.peakDeficit)}` : "$0.00",
       sub: planResult.cash.peakDeficit > ZERO ? "先买后卖存在临时垫资需求" : "全程现金流为正，无需垫资",
     },
@@ -256,7 +258,7 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
 
       <section className="rebal-kpi-grid">
         {kpis.map((k) => (
-          <div key={k.label} className="kpi-card">
+          <div key={k.label} className={`kpi-card ${k.cardClass ?? ""}`}>
             <div className="kpi-label">{k.label}</div>
             <div className={`kpi-value ${k.valueClass ?? ""}`}>{k.value}</div>
             <div className="kpi-sub">{k.sub}</div>
@@ -352,7 +354,7 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
                     </div>
                   </div>
 
-                  <div className="rebal-step-fields">
+                  <div className="rebal-step-primary">
                     <label className="rebal-field">
                       <span>{step.isNewPosition ? "新标的代码" : "选择持仓标的"}</span>
                       {step.isNewPosition ? (
@@ -422,41 +424,52 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
                       <span>计划成交价 ($)</span>
                       <input type="text" inputMode="decimal" value={step.priceText} placeholder="如 185.00" onChange={(e) => update({ priceText: e.target.value })} />
                     </label>
+                  </div>
 
-                    <label className="rebal-field rebal-field-sm">
+                  <div className="rebal-step-secondary">
+                    <label className="rebal-inline-mini">
                       <span>预估佣金 ($)</span>
                       <input type="text" inputMode="decimal" value={step.feeText} placeholder="0" onChange={(e) => update({ feeText: e.target.value })} />
                     </label>
-
-                    <label className="rebal-field rebal-field-note">
-                      <span>备注（可选）</span>
-                      <input type="text" value={step.note} placeholder="如：逢高减仓锁利" onChange={(e) => update({ note: e.target.value })} />
-                    </label>
-
-                    <label className="rebal-check rebal-frac-check">
+                    <label className="rebal-check">
                       <input type="checkbox" checked={step.fractional} onChange={(e) => update({ fractional: e.target.checked })} />
-                      <span>碎股 (0.01)</span>
+                      <span>允许碎股 (0.01)</span>
+                    </label>
+                    <label className="rebal-inline-mini rebal-inline-note">
+                      <span>备注</span>
+                      <input type="text" value={step.note} placeholder="可选，如：逢高减仓锁利" onChange={(e) => update({ note: e.target.value })} />
                     </label>
                   </div>
 
                   {res.error ? (
                     <div className="rebal-step-error" role="alert">{res.error}</div>
                   ) : (
-                    <div className="rebal-step-output">
-                      <span>
-                        股数：<strong>{qty2(res.beforeQty)}</strong> → <strong>{qty2(res.afterQty)}</strong>（
-                        <em className={isSell ? "neg" : "pos"}>{isSell ? "" : "+"}{qty2(res.deltaShares)}</em>）
-                      </span>
-                      <span>
-                        真实摊薄单价：<strong>{money2(res.beforeUnitCost)}</strong> →{" "}
-                        <strong>{res.afterUnitCost !== null ? money2(res.afterUnitCost) : "已清仓"}</strong>
-                      </span>
-                      <span>
-                        现金流：<strong className={res.cashFlow >= ZERO ? "pos" : "neg"}>{signedMoney2(res.cashFlow)}</strong>
-                      </span>
-                      <span>
-                        步后资金池：<strong className={res.cashPoolAfter >= ZERO ? "pos" : "neg"}>{money2(res.cashPoolAfter)}</strong>
-                      </span>
+                    <div className="rebal-step-metrics">
+                      <div className="rebal-metric">
+                        <span className="rebal-metric-label">股数变化</span>
+                        <span className="rebal-metric-val">
+                          {qty2(res.beforeQty)} → <strong>{qty2(res.afterQty)}</strong>
+                          <em className={isSell ? "neg" : "pos"}>({isSell ? "" : "+"}{qty2(res.deltaShares)})</em>
+                        </span>
+                      </div>
+                      <div className="rebal-metric">
+                        <span className="rebal-metric-label">真实摊薄单价</span>
+                        <span className="rebal-metric-val">
+                          {money2(res.beforeUnitCost)} → <strong>{res.afterUnitCost !== null ? money2(res.afterUnitCost) : "已清仓"}</strong>
+                        </span>
+                      </div>
+                      <div className="rebal-metric rebal-metric-right">
+                        <span className="rebal-metric-label">本步现金流</span>
+                        <span className={`rebal-metric-val ${res.cashFlow >= ZERO ? "pos" : "neg"}`}>
+                          <strong>{signedMoney2(res.cashFlow)}</strong>
+                        </span>
+                      </div>
+                      <div className="rebal-metric rebal-metric-right">
+                        <span className="rebal-metric-label">步后资金池</span>
+                        <span className={`rebal-metric-val ${res.cashPoolAfter >= ZERO ? "pos" : "neg"}`}>
+                          <strong>{money2(res.cashPoolAfter)}</strong>
+                        </span>
+                      </div>
                     </div>
                   )}
                 </li>
@@ -483,51 +496,92 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
         {visiblePositions.length === 0 ? (
           <div className="empty-state">暂无涉及调仓的标的，添加调仓步骤后这里将展示前后对比。</div>
         ) : (
-          <div className="table-wrap">
-            <table>
+          <div className="table-wrap" tabIndex={0} role="region" aria-label="调仓前后持仓对比表">
+            <table className="rebal-compare-table">
               <thead>
                 <tr>
-                  <th>标的</th>
-                  <th>股数（前 → 后）</th>
-                  <th>股数变动</th>
-                  <th>真实摊薄单价（前 → 后）</th>
-                  <th>单价变化</th>
-                  <th>回本需涨幅（前 → 后）</th>
-                  <th>摊薄总成本（前 → 后）</th>
-                  <th>估算市值（前 → 后）</th>
-                  <th>占净清算（前 → 后）</th>
+                  <th scope="col" className="left sticky-col">标的</th>
+                  <th scope="col">股数（调仓后 / 原）</th>
+                  <th scope="col">真实摊薄单价</th>
+                  <th scope="col">回本需涨幅</th>
+                  <th scope="col">摊薄总成本</th>
+                  <th scope="col">估算市值</th>
+                  <th scope="col">占净清算</th>
                 </tr>
               </thead>
               <tbody>
-                {visiblePositions.map((row) => (
-                  <tr key={row.conid} className={row.touched ? "rebal-row-touched" : ""}>
-                    <td className="symbol-cell">
-                      {row.symbol}
-                      {row.isNewPosition && <span className="badge badge-long">新建仓</span>}
-                      {row.touched && !row.isNewPosition && row.afterQty === ZERO && <span className="badge badge-short">清仓</span>}
-                    </td>
-                    <td>{qty2(row.beforeQty)} → <strong>{qty2(row.afterQty)}</strong></td>
-                    <td className={row.deltaQty > ZERO ? "pos" : row.deltaQty < ZERO ? "neg" : "muted"}>
-                      {row.deltaQty === ZERO ? "--" : `${row.deltaQty > ZERO ? "+" : ""}${qty2(row.deltaQty)}`}
-                    </td>
-                    <td>
-                      {money2(row.beforeUnitCost)} → <strong>{row.afterUnitCost !== null ? money2(row.afterUnitCost) : "已清仓"}</strong>
-                    </td>
-                    <td className={row.unitCostDelta === null || row.unitCostDelta === ZERO ? "muted" : row.unitCostDelta < ZERO ? "pos" : "neg"}>
-                      {row.unitCostDelta !== null ? signedMoney2(row.unitCostDelta) : "--"}
-                    </td>
-                    <td className={row.afterRecoveryPercent === null ? "muted" : row.afterRecoveryPercent === ZERO ? "pos" : "neg"}>
-                      {row.beforeRecoveryPercent === null && row.afterRecoveryPercent === null
-                        ? "--"
-                        : `${recoveryLabel(row.beforeRecoveryPercent, "新仓")} → ${recoveryLabel(row.afterRecoveryPercent, "已清仓")}`}
-                    </td>
-                    <td>{money2(row.beforeCost)} → <strong>{money2(row.afterCost)}</strong></td>
-                    <td>{money2(row.beforeMarketValue)} → <strong>{money2(row.afterMarketValue)}</strong></td>
-                    <td className={row.beforeNavWeightPercent === null ? "muted" : ""}>
-                      {row.beforeNavWeightPercent !== null ? `${pct2(row.beforeNavWeightPercent)} → ${pct2(row.afterNavWeightPercent)}` : "--"}
-                    </td>
-                  </tr>
-                ))}
+                {visiblePositions.map((row) => {
+                  const qtyDeltaCls = row.deltaQty > ZERO ? "pos" : row.deltaQty < ZERO ? "neg" : "muted";
+                  const unitDeltaCls =
+                    row.unitCostDelta === null || row.unitCostDelta === ZERO ? "muted" : row.unitCostDelta < ZERO ? "pos" : "neg";
+                  const recMainCls =
+                    row.afterRecoveryPercent === null ? "muted" : row.afterRecoveryPercent === ZERO ? "pos" : "neg";
+                  return (
+                    <tr key={row.conid} className={row.touched ? "rebal-row-touched" : ""}>
+                      <td className="symbol-cell left sticky-col">
+                        {row.symbol}
+                        {row.isNewPosition && <span className="badge badge-long">新建仓</span>}
+                        {row.touched && !row.isNewPosition && row.afterQty === ZERO && <span className="badge badge-short">清仓</span>}
+                      </td>
+                      <td>
+                        <div className="rebal-cell-stack">
+                          <span className="rebal-cell-main">{qty2(row.afterQty)} 股</span>
+                          <span className="rebal-cell-sub">
+                            原 {qty2(row.beforeQty)}
+                            {row.deltaQty !== ZERO && (
+                              <span className={`rebal-cell-delta ${qtyDeltaCls}`}>
+                                ({row.deltaQty > ZERO ? "+" : ""}{qty2(row.deltaQty)})
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="rebal-cell-stack">
+                          <span className="rebal-cell-main">{row.afterUnitCost !== null ? money2(row.afterUnitCost) : "已清仓"}</span>
+                          <span className="rebal-cell-sub">
+                            {row.isNewPosition ? "新建仓" : `原 ${money2(row.beforeUnitCost)}`}
+                            {row.unitCostDelta !== null && row.unitCostDelta !== ZERO && (
+                              <span className={`rebal-cell-delta ${unitDeltaCls}`}>({signedMoney2(row.unitCostDelta)})</span>
+                            )}
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        {row.beforeRecoveryPercent === null && row.afterRecoveryPercent === null ? (
+                          <span className="muted">--</span>
+                        ) : (
+                          <div className="rebal-cell-stack">
+                            <span className={`rebal-cell-main ${recMainCls}`}>{recoveryLabel(row.afterRecoveryPercent, "已清仓")}</span>
+                            <span className="rebal-cell-sub">原 {recoveryLabel(row.beforeRecoveryPercent, "新仓")}</span>
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <div className="rebal-cell-stack">
+                          <span className="rebal-cell-main">{money2(row.afterCost)}</span>
+                          <span className="rebal-cell-sub">原 {money2(row.beforeCost)}</span>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="rebal-cell-stack">
+                          <span className="rebal-cell-main">{money2(row.afterMarketValue)}</span>
+                          <span className="rebal-cell-sub">原 {money2(row.beforeMarketValue)}</span>
+                        </div>
+                      </td>
+                      <td>
+                        {row.beforeNavWeightPercent === null ? (
+                          <span className="muted">--</span>
+                        ) : (
+                          <div className="rebal-cell-stack">
+                            <span className="rebal-cell-main">{pct2(row.afterNavWeightPercent)}</span>
+                            <span className="rebal-cell-sub">原 {pct2(row.beforeNavWeightPercent)}</span>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

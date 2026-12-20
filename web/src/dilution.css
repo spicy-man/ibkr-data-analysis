@@ -216,10 +216,6 @@ body:has(.sim-modal[open]:not([data-closing])) { overflow: hidden; }
 
 .sim-duo-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
 .sim-duo-grid > :only-child { grid-column: 1 / -1; }
-@container sim-workspace (inline-size >= 980px) {
-  .sim-duo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sim-split-batch .sim-duo-grid { grid-template-columns: minmax(0, 1fr); }
-}
 
 .bento-chart-stack { display: flex; flex-direction: column; gap: 10px; }
 
@@ -270,8 +266,8 @@ body:has(.sim-modal[open]:not([data-closing])) { overflow: hidden; }
 .sim-alert { background: var(--warn-bg); color: var(--warn-ink); padding: 10px 14px; border-radius: 14px; font-size: 12px; margin: 0; }
 .sim-risk-note { margin: 0; }
 
-.tight-table th, .tight-table td { padding: 6px 8px; font-size: 12px; }
-.tight-table th { background: transparent; border-bottom: 1px solid rgba(0, 0, 0, 0.08); font-size: 11px; }
+.tight-table th, .tight-table td { padding: 7px 10px; font-size: 12.5px; text-align: right; }
+.tight-table th { background: transparent; border-bottom: 1px solid rgba(0, 0, 0, 0.08); font-size: 11.5px; }
 .tight-table tr > :first-child { text-align: left; }
 .sim-current { background: rgba(var(--accent-rgb), 0.07); color: var(--accent); font-weight: 600; }
 .bento-cur-pill { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 600; }
