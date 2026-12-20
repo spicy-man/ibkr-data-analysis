@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import type { LocalLedger } from "../../shared/src/types";
 import { App } from "./App";
 import { bindLedgerSession, dashboardStore } from "./store";
+import { rebalanceStore } from "./rebalanceStore";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/outfit";
 import "./styles.css";
@@ -41,6 +42,7 @@ async function start() {
     bindLedgerSession(token);
     sessionStorage.setItem("ledgerSession", token);
   }
+  rebalanceStore.ensureLedger(selected?.ledgerId ?? "default");
   void dashboardStore.loadInitial();
   root.render(<StrictMode><App ledgers={ledgers} selected={selected} selectLedger={selectLedger} /></StrictMode>);
 }

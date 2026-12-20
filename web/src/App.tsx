@@ -3,6 +3,8 @@ import { DilutionWorkspace } from "./DilutionPanel";
 import { useState, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { MergedPositionRow } from "../../shared/src/types";
 import { ImportPreviewModal } from "./ImportPreviewModal";
+import { RebalancePanel } from "./RebalancePanel";
+import { rebalanceStore } from "./rebalanceStore";
 import { formatMoney, formatPercent, formatQty, formatSignedMoney, pnlClassName } from "./format";
 import { dashboardStore, type ActiveTab, type SimMode } from "./store";
 
@@ -260,6 +262,9 @@ export function App({ ledgers, selected, selectLedger }: {
   selectLedger: (id: string) => void;
 }) {
   const state = useSyncExternalStore(dashboardStore.subscribe, dashboardStore.getSnapshot);
+  const rebalanceState = useSyncExternalStore(rebalanceStore.subscribe, rebalanceStore.getSnapshot);
+  const activeRebalancePlan =
+    rebalanceState.plans.find((p) => p.id === rebalanceState.activePlanId) ?? rebalanceState.plans[0];
   const fileInputRef = useRef<HTMLInputElement>(null);
   const portfolio = state.portfolio;
   const coolingUntil =
@@ -275,6 +280,7 @@ export function App({ ledgers, selected, selectLedger }: {
   const longPositions = (portfolio?.openPositions ?? []).filter(row => row.direction === "LONG");
   const tabs: ReadonlyArray<{ id: ActiveTab; label: string; count: number; icon: string }> = [
     { id: "open", label: "当前合并持仓", count: portfolio?.openPositions.length ?? 0, icon: "M3 12l9-8 9 8M5 10v10h14V10" },
+    { id: "rebalance", label: "调仓计划", count: activeRebalancePlan?.steps.length ?? 0, icon: "M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4" },
     { id: "closed", label: "已清仓 / 纯期权", count: portfolio?.closedOrOptionOnly.length ?? 0, icon: "M4 4h16v16H4zM8 12l3 3 5-6" },
     { id: "calendar", label: "日历流水", count: state.calendar.length, icon: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4" },
     { id: "imports", label: "导入记录", count: state.imports.length, icon: "M12 3v12m0 0l-4-4m4 4l4-4M4 20h16" },
@@ -470,7 +476,7 @@ export function App({ ledgers, selected, selectLedger }: {
           </div>
         )}
 
-      {portfolio && (
+      {portfolio && state.activeTab !== "rebalance" && (
         <section className="kpi-grid">
           <div className="kpi-card">
             <div className="kpi-label">在手账面总成本</div>
@@ -521,6 +527,15 @@ export function App({ ledgers, selected, selectLedger }: {
       )}
 
 
+      {state.activeTab === "rebalance" ? (
+        state.loading && !portfolio ? (
+          <section className="panel">
+            <div className="empty-state">正在加载本地账本...</div>
+          </section>
+        ) : (
+          <RebalancePanel portfolio={portfolio} />
+        )
+      ) : (
       <section className="panel">
         {state.loading && !portfolio ? (
           <div className="empty-state">正在加载本地账本...</div>
@@ -619,6 +634,7 @@ export function App({ ledgers, selected, selectLedger }: {
           </div>
         )}
       </section>
+      )}
 
       {state.simConid && longPositions.length > 0 && (
         <DilutionWorkspace
