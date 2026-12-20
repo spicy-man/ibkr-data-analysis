@@ -37,7 +37,7 @@ test("standalone reopens the original database, named ledgers isolate accounts, 
   assert.deepEqual(new Set(snapshot.positions.map(p => p.accountId)), new Set(["U0000001", "U0000002"]));
   assert.equal(snapshot.trades.length, 4);
   assert.equal(snapshot.cash.length, 4);
-  assert.deepEqual(await b.readActivity(), { positions: [], cash: [], trades: [] });
+  assert.deepEqual(await b.readActivity(), { positions: [], equitySummaries: [], cash: [], trades: [] });
   assert.equal(await b.getSetting("cutoff_date"), null);
   assert.equal((await b.previewFlexXml(xml)).alreadyImported, false);
   assert.equal((await b.importFlexXml(xml, "manual_file")).alreadyImported, false);

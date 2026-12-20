@@ -147,3 +147,53 @@ test("净值和分析配置独立持久化，净值保存不重置冷却，持�
     assert.equal(url.searchParams.get("q"), "654");
   }
 });
+
+test("NAV 同步使用 navQueryId（可共用 flexToken），独立冷却且换 Query ID 自动解除", async (t) => {
+  const { handleSyncEquity } = await import("../src/api/handlers.ts");
+  const { FlexApiError } = await import("../src/sync/flexClient.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flex-nav-sync-"));
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  const file = path.join(dir, ".env");
+  const settings = new Map<string, string>();
+  let importedCount = 0;
+  const ctx: ApiContext = {
+    repo: {
+      listImports: () => [],
+      getSetting: (k: string) => settings.get(k) ?? null,
+      setSetting: (k: string, v: string) => void settings.set(k, v),
+      importEquityXml: () => {
+        importedCount += 1;
+        return { accountIds: ["U0000001"], snapshotsUpserted: 1, latestReportDate: "2025-03-31", warnings: [] };
+      },
+    } as unknown as ApiContext["repo"],
+    config: { flexToken: "sharedTok", flexQueryId: "111", navToken: "", navQueryId: "222" } as ApiContext["config"],
+    envPath: file,
+  };
+
+  assert.equal(((await handleHealth(ctx)).body as { hasNavCredentials: boolean }).hasNavCredentials, true);
+
+  // 1025 限流只影响 NAV 冷却，不影响 analysis 冷却
+  const coolingCtx: ApiContext = {
+    ...ctx,
+    equityFetch: async () => {
+      throw new FlexApiError("Too many failed attempts", "1025");
+    },
+  };
+  assert.equal((await handleSyncEquity(coolingCtx)).status, 429);
+  const health = (await handleHealth(coolingCtx)).body as { flexCooldownUntil: string | null; navCooldownUntil: string | null };
+  assert.equal(health.flexCooldownUntil, null);
+  assert.ok(health.navCooldownUntil && Date.parse(health.navCooldownUntil) > Date.now());
+
+  // 更换 navQueryId 自动解除 NAV 冷却并可正常同步（支持留空 token 复用已保存的 Token）
+  assert.equal((await handleSaveFlexCredentials(coolingCtx, { purpose: "nav", token: "", queryId: "333" })).status, 200);
+  assert.equal(coolingCtx.config.navToken, "sharedTok");
+  assert.equal(coolingCtx.config.navQueryId, "333");
+  const okCtx: ApiContext = { ...coolingCtx, equityFetch: async () => Buffer.from("<ok/>") };
+  assert.equal((await handleSyncEquity(okCtx)).status, 200);
+  assert.equal(importedCount, 1);
+
+  // 单独轮换 Token（留空 queryId 复用已保存的 Query ID）
+  assert.equal((await handleSaveFlexCredentials(okCtx, { purpose: "analysis", token: "rotatedTok", queryId: "" })).status, 200);
+  assert.equal(okCtx.config.flexToken, "rotatedTok");
+  assert.equal(okCtx.config.flexQueryId, "111");
+});

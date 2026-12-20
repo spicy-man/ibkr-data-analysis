@@ -62,8 +62,8 @@ try {
       throw new Error(`Invalid cutoffDate '${cutoffArg}': expected YYYY-MM-DD`);
     }
     const effectiveCutoff = cutoffArg ?? await repo.getSetting("cutoff_date") ?? (ledger ? null : config.defaultCutoffDate);
-    const { positions, trades, cash } = await repo.readActivity(effectiveCutoff ?? undefined);
-    const summary = computePortfolioCostBasis(positions, trades, cash, effectiveCutoff);
+    const { positions, trades, cash, equitySummaries } = await repo.readActivity(effectiveCutoff ?? undefined);
+    const summary = computePortfolioCostBasis(positions, trades, cash, effectiveCutoff, equitySummaries);
     console.log(
       JSON.stringify(
         {

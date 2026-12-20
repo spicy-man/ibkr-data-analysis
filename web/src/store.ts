@@ -1,5 +1,6 @@
 import type {
   DailyCalendarEntry,
+  EquitySyncSummary,
   FlexPurpose,
   FlexStatus,
   ImportRecord,
@@ -17,6 +18,7 @@ export interface DashboardState extends FlexStatus {
   readonly savingPurpose: FlexPurpose | null;
   readonly loading: boolean;
   readonly syncing: boolean;
+  readonly syncingEquity: boolean;
   readonly deleting: boolean;
   readonly importing: boolean;
   readonly previewQueue: readonly PendingImportPreview[];
@@ -39,16 +41,19 @@ export interface DashboardState extends FlexStatus {
 const initialState: DashboardState = {
   loading: true,
   syncing: false,
+  syncingEquity: false,
   deleting: false,
   importing: false,
   previewQueue: [],
   confirming: false,
   error: null,
   notice: null,
+  hasFlexToken: false,
   hasFlexCredentials: false,
   hasNavCredentials: false,
   savingPurpose: null,
   flexCooldownUntil: null,
+  navCooldownUntil: null,
   cutoffDate: "",
   activeTab: "open",
   simConid: null,
@@ -72,7 +77,9 @@ function emit(): void {
 }
 
 let credentialRevision = 0;
+let navCredentialRevision = 0;
 let cooldownTimer: ReturnType<typeof setTimeout> | undefined;
+let navCooldownTimer: ReturnType<typeof setTimeout> | undefined;
 
 function patch(partial: Partial<DashboardState>): void {
   if ("flexCooldownUntil" in partial) {
@@ -80,6 +87,13 @@ function patch(partial: Partial<DashboardState>): void {
     if (partial.flexCooldownUntil) {
       const delay = Date.parse(partial.flexCooldownUntil) - Date.now();
       cooldownTimer = setTimeout(() => patch({ flexCooldownUntil: null }), Math.max(0, delay));
+    }
+  }
+  if ("navCooldownUntil" in partial) {
+    clearTimeout(navCooldownTimer);
+    if (partial.navCooldownUntil) {
+      const delay = Date.parse(partial.navCooldownUntil) - Date.now();
+      navCooldownTimer = setTimeout(() => patch({ navCooldownUntil: null }), Math.max(0, delay));
     }
   }
   state = { ...state, ...partial };
@@ -155,6 +169,7 @@ export const dashboardStore = {
     patch({ loading: true, error: null });
     try {
       const revision = credentialRevision;
+      const navRevision = navCredentialRevision;
       const [health, settings] = await Promise.all([
         fetchJson<FlexStatus>("/api/health"),
         fetchJson<{ cutoffDate: string | null }>("/api/settings"),
@@ -162,9 +177,13 @@ export const dashboardStore = {
       const cutoffDate = settings.cutoffDate ?? "";
       patch({
         ...(revision === credentialRevision && {
+          hasFlexToken: health.hasFlexToken,
           hasFlexCredentials: health.hasFlexCredentials,
-          hasNavCredentials: health.hasNavCredentials,
           flexCooldownUntil: health.flexCooldownUntil,
+        }),
+        ...(navRevision === navCredentialRevision && {
+          hasNavCredentials: health.hasNavCredentials,
+          navCooldownUntil: health.navCooldownUntil,
         }),
         cutoffDate,
       });
@@ -249,7 +268,7 @@ export const dashboardStore = {
   },
 
   async deleteImport(record: ImportRecord): Promise<void> {
-    if (state.deleting || state.loading || state.importing || state.syncing || state.previewQueue.length) return;
+    if (state.deleting || state.loading || state.importing || state.syncing || state.syncingEquity || state.previewQueue.length) return;
     patch({ deleting: true, notice: null, error: null });
     try {
       await fetchJson(`/api/imports/${record.importId}`, {
@@ -321,27 +340,88 @@ export const dashboardStore = {
     }
   },
 
-  async saveFlexCredentials(purpose: FlexPurpose, token: string, queryId: string): Promise<boolean> {
+  async saveFlexConfig(token: string, analysisQueryId: string, navQueryId: string): Promise<boolean> {
     if (state.savingPurpose || state.loading) return false;
-    patch({ savingPurpose: purpose, notice: null, error: null });
+    const t = token.trim();
+    const aq = analysisQueryId.trim();
+    const nq = navQueryId.trim();
+    if (!t && !aq && !nq) {
+      patch({ error: "请至少填写一项需要更新的凭证" });
+      return false;
+    }
+    const updateAnalysis = Boolean(aq || (t && state.hasFlexCredentials));
+    const updateNav = Boolean(nq || (t && state.hasNavCredentials));
+    if (!updateAnalysis && !updateNav) {
+      patch({ error: "首次配置请同时填写至少一个 Query ID" });
+      return false;
+    }
+    patch({ savingPurpose: updateAnalysis ? "analysis" : "nav", notice: null, error: null });
     try {
-      const { flexCooldownUntil } = await fetchJson<{ flexCooldownUntil: string | null }>("/api/settings/flex-credentials", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ purpose, token, queryId }),
-      });
-      if (purpose === "nav") {
-        patch({ hasNavCredentials: true, notice: "净值查询配置已保存到本地" });
-      } else {
+      if (updateAnalysis) {
+        const res = await fetchJson<{ flexCooldownUntil?: string | null }>("/api/settings/flex-credentials", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ purpose: "analysis", token: t, queryId: aq }),
+        });
         credentialRevision++;
-        patch({ hasFlexCredentials: true, flexCooldownUntil, notice: "持仓分析查询配置已保存到本地" });
+        patch({
+          hasFlexToken: true,
+          hasFlexCredentials: true,
+          flexCooldownUntil: res.flexCooldownUntil ?? null,
+        });
       }
+      if (updateNav) {
+        const res = await fetchJson<{ navCooldownUntil?: string | null }>("/api/settings/flex-credentials", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ purpose: "nav", token: t, queryId: nq }),
+        });
+        navCredentialRevision++;
+        patch({
+          hasFlexToken: true,
+          hasNavCredentials: true,
+          navCooldownUntil: res.navCooldownUntil ?? null,
+        });
+      }
+
+      patch({ notice: "Flex 凭证配置已保存到本地" });
       return true;
     } catch (err) {
       patch({ error: err instanceof Error ? err.message : "保存失败" });
       return false;
     } finally {
       patch({ savingPurpose: null });
+    }
+  },
+
+  async syncEquity(): Promise<void> {
+    if (state.syncingEquity) return;
+    patch({ syncingEquity: true, error: null, notice: null });
+    try {
+      const summary = await fetchJson<EquitySyncSummary>("/api/sync/equity", { method: "POST" });
+      await this.refreshData();
+      patch({
+        syncingEquity: false,
+        notice: `已同步 NAV 净清算：更新 ${summary.snapshotsUpserted} 条（最新日期 ${summary.latestReportDate ?? "--"}）`,
+      });
+    } catch (err) {
+      const revision = navCredentialRevision;
+      let navCooldownUntil = state.navCooldownUntil;
+      try {
+        const health = await fetchJson<FlexStatus>("/api/health");
+        navCooldownUntil = health.navCooldownUntil;
+      } catch {
+        // 健康检查失败时保留原冷却状态。
+      }
+      if (revision !== navCredentialRevision) {
+        patch({ syncingEquity: false });
+        return;
+      }
+      patch({
+        syncingEquity: false,
+        navCooldownUntil,
+        error: err instanceof Error ? err.message : "同步 NAV 失败",
+      });
     }
   },
 

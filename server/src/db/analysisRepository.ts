@@ -1,12 +1,13 @@
 import type {
-  CashTransactionRecord, ImportPreview, ImportRecord, ImportSourceType,
-  ImportSummary, PositionSnapshot, TradeRecord,
+  CashTransactionRecord, EquitySummarySnapshot, EquitySyncSummary, ImportPreview, ImportRecord,
+  ImportSourceType, ImportSummary, PositionSnapshot, TradeRecord,
 } from "../../../shared/src/types.ts";
 
 type Result<T> = T | Promise<T>;
 
 export interface ActivitySnapshot {
   readonly positions: PositionSnapshot[];
+  readonly equitySummaries?: EquitySummarySnapshot[];
   readonly trades: TradeRecord[];
   readonly cash: CashTransactionRecord[];
 }
@@ -23,6 +24,7 @@ export interface AnalysisRepository {
     source: ImportSourceType,
     options?: { readonly overwrite?: boolean },
   ): Result<ImportSummary>;
+  importEquityXml?(input: string | Uint8Array): Result<EquitySyncSummary>;
   getSetting(key: string): Result<string | null>;
   setSetting(key: string, value: string): Result<void>;
 }

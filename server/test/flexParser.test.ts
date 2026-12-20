@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { FlexParseError, parseFlexXml, parseFlexXmlFile } from "../src/parser/flexXml.ts";
+import { FlexParseError, parseFlexEquityXml, parseFlexXml, parseFlexXmlFile } from "../src/parser/flexXml.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_XML = path.join(__dirname, "fixtures", "sample_u1_u2.xml");
@@ -78,4 +78,44 @@ test("公司行动告警按交易号去重，只保留汇总级，不影响解�
   const stray = without.replace("</FlexStatements>", "</FlexStatements>" + row);
   assert.equal(parseFlexXml(stray).warnings.length, 0);
   assert.equal(parseFlexXml(xml, ["U0000001"], "replay").warnings.length, 1);
+});
+
+test("解析 OpenPosition.percentOfNAV 与 EquitySummaryByReportDateInBase，隔离非 USD 并保持纯 NAV 报表拦截", () => {
+  const xml = fs.readFileSync(path.join(__dirname, "fixtures", "sample_nav_u1_u2.xml"), "utf8");
+  const report = parseFlexXml(xml, ["U0000001", "U0000002"]);
+  assert.equal(report.positions.length, 3);
+  assert.equal(report.positions.find((p) => p.accountId === "U0000001")?.percentOfNAV, "25");
+  assert.equal(report.positions.find((p) => p.accountId === "U0000002" && p.symbol === "SMH")?.percentOfNAV, "40");
+  assert.equal(report.equitySummaries.length, 2);
+  assert.equal(report.equitySummaries[0]?.reportDate, "2025-03-30");
+  assert.equal(report.equitySummaries[1]?.total, "50000");
+  assert.equal(report.warnings.filter((w) => w.section === "EquitySummaryInBase").length, 1);
+
+  const foreignEq = xml.replace(
+    'EquitySummaryByReportDateInBase accountId="U0000001" currency="USD" reportDate="20250330"',
+    'EquitySummaryByReportDateInBase accountId="U0000002" currency="USD" reportDate="20250330"',
+  );
+  assert.throws(() => parseFlexXml(foreignEq, ["U0000001", "U0000002"]), FlexParseError);
+
+  const navOnly = xml.replace(/<OpenPositions>[\s\S]*?<\/OpenPositions>/g, "");
+  assert.throws(() => parseFlexXml(navOnly, ["U0000001", "U0000002"]), FlexParseError);
+  const equityParsed = parseFlexEquityXml(navOnly, ["U0000001", "U0000002"]);
+  assert.equal(equityParsed.equitySummaries.length, 2);
+  assert.throws(() => parseFlexEquityXml(fs.readFileSync(FIXTURE_XML, "utf8")), FlexParseError);
+
+  const withModelAndDetail = xml.replace(
+    'total="50000.00" />',
+    'total="50000.00" /><EquitySummaryByReportDateInBase accountId="U0000001" currency="USD" reportDate="20250331" total="9999.00" model="ModelA" /><EquitySummaryByReportDateInBase accountId="U0000001" currency="USD" reportDate="20250331" total="8888.00" levelOfDetail="DETAIL" />',
+  );
+  const filtered = parseFlexXml(withModelAndDetail, ["U0000001", "U0000002"]);
+  assert.equal(filtered.equitySummaries.length, 2);
+  assert.equal(filtered.equitySummaries[1]?.total, "50000");
+
+  const missingDate = xml
+    .replace('toDate="20250331"', "")
+    .replace('reportDate="20250330"', "");
+  assert.throws(
+    () => parseFlexXml(missingDate, ["U0000001", "U0000002"]),
+    (err: unknown) => err instanceof FlexParseError && !err.message.includes("U0000001"),
+  );
 });

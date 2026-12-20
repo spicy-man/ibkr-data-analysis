@@ -4,6 +4,7 @@ import fs from "node:fs";
 import type {
   AssetCategory,
   CashTransactionRecord,
+  EquitySummarySnapshot,
   ParsedFlexReport,
   ParsedWarning,
   PositionSnapshot,
@@ -101,6 +102,7 @@ interface Statement {
   hasAnalysis: boolean;
   attrs: Attributes;
   positions: Attributes[];
+  equitySummaries: Attributes[];
   trades: Attributes[];
   cash: Attributes[];
   actions: Attributes[];
@@ -123,7 +125,7 @@ function readStatements(xml: string, allowed?: readonly string[]) {
     }
     if (name === "FlexStatement") {
       if (current) invalid();
-      current = { hasAnalysis: false, attrs: attributes, positions: [], trades: [], cash: [], actions: [] };
+      current = { hasAnalysis: false, attrs: attributes, positions: [], equitySummaries: [], trades: [], cash: [], actions: [] };
       statements.push(current);
     }
     const id = attributes.accountId?.trim();
@@ -136,6 +138,10 @@ function readStatements(xml: string, allowed?: readonly string[]) {
       current.hasAnalysis = true;
     }
     if (name === "CorporateAction" && current) current.actions.push(attributes);
+    if (name === "EquitySummaryByReportDateInBase") {
+      if (!current) return invalid();
+      current.equitySummaries.push(attributes);
+    }
     if (name === "OpenPosition" || name === "Trade" || name === "CashTransaction") {
       if (!current) return invalid();
       current.hasAnalysis = true;
@@ -152,7 +158,11 @@ function readStatements(xml: string, allowed?: readonly string[]) {
   return { rootAttrs, statements };
 }
 
-export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly string[], mode: "import" | "replay" = "import"): ParsedFlexReport {
+export function parseFlexXml(
+  xmlInput: string | Buffer,
+  allowed?: readonly string[],
+  mode: "import" | "replay" | "equity" = "import",
+): ParsedFlexReport {
   const buffer = typeof xmlInput === "string" ? Buffer.from(xmlInput, "utf8") : xmlInput;
   if (buffer.length === 0) {
     throw new FlexParseError("Empty XML payload");
@@ -177,6 +187,7 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
   const fromDates: string[] = [];
   const toDates: string[] = [];
   const positions: PositionSnapshot[] = [];
+  const equitySummaries: EquitySummarySnapshot[] = [];
   const trades: TradeRecord[] = [];
   const cashTransactions: CashTransactionRecord[] = [];
   const warnings: ParsedWarning[] = [];
@@ -278,6 +289,7 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
 
       const defaultMult = category === "OPT" ? "100" : "1";
       const strikeRaw = (attrs.strike ?? "").trim();
+      const percentOfNavRaw = (attrs.percentOfNAV ?? "").trim();
       positions.push({
         snapshotDate,
         accountId: rowAccount,
@@ -297,6 +309,44 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
         strike: strikeRaw ? parseNumericString(strikeRaw, "strike") : null,
         expiry: parseIsoDate(attrs.expiry, "expiry", false),
         multiplier: parseNumericString(attrs.multiplier, "multiplier", defaultMult),
+        percentOfNAV: percentOfNavRaw ? parseNumericString(percentOfNavRaw, "percentOfNAV") : null,
+      });
+    }
+
+    for (const attrs of statement.equitySummaries) {
+      const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();
+      if (level && level !== "SUMMARY") continue;
+      if ((attrs.model ?? "").trim()) continue;
+
+      const rowAccount = (attrs.accountId ?? "").trim() || accountId;
+      const currency = (attrs.currency ?? "").trim().toUpperCase();
+      if (currency !== REQUIRED_CURRENCY) {
+        warnings.push({
+          accountId: rowAccount,
+          section: "EquitySummaryInBase",
+          reason: `Skipped non-USD equity summary (currency=${currency || "EMPTY"})`,
+          symbol: null,
+          currency: currency || null,
+          rawId: (attrs.reportDate ?? "").trim() || null,
+        });
+        continue;
+      }
+
+      const totalRaw = (attrs.total ?? "").trim();
+      if (!totalRaw) continue;
+
+      const reportDate = parseIsoDate(attrs.reportDate, "reportDate", false) ?? stmtTo;
+      if (!reportDate) {
+        throw new FlexParseError(
+          "EquitySummaryByReportDateInBase is missing both 'reportDate' and statement 'toDate'",
+        );
+      }
+
+      equitySummaries.push({
+        reportDate,
+        accountId: rowAccount,
+        currency,
+        total: parseNumericString(totalRaw, "total"),
       });
     }
 
@@ -478,10 +528,22 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
     statementFrom: fromDates[0] ?? null,
     statementTo: toDates[toDates.length - 1] ?? null,
     positions,
+    equitySummaries,
     trades,
     cashTransactions,
     warnings,
   };
+}
+
+export function parseFlexEquityXml(
+  xmlInput: string | Buffer,
+  allowed?: readonly string[],
+): ParsedFlexReport {
+  const report = parseFlexXml(xmlInput, allowed, "equity");
+  if (report.equitySummaries.length === 0) {
+    throw new FlexParseError("报表中未找到 USD 净清算记录（EquitySummaryByReportDateInBase）");
+  }
+  return report;
 }
 
 export function parseFlexXmlFile(filePath: string): ParsedFlexReport {

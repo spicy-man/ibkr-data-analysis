@@ -16,6 +16,7 @@ import {
   handleListImports,
   handleSaveFlexCredentials,
   handleSetCutoffDate,
+  handleSyncEquity,
   handleSyncFlex,
   type ApiContext,
   type ApiResult,
@@ -132,6 +133,15 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
       sendResult(res, await handleSyncFlex(ctx));
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Unexpected sync error";
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post("/api/sync/equity", async (_req, res) => {
+    try {
+      sendResult(res, await handleSyncEquity(ctx));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Unexpected equity sync error";
       res.status(500).json({ error: msg });
     }
   });

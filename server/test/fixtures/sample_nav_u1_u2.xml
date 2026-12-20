@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="Synthetic_NAV_U1_U2" type="AF">
+  <FlexStatements count="2">
+    <FlexStatement accountId="U0000001" fromDate="20250101" toDate="20250331">
+      <EquitySummaryInBase>
+        <EquitySummaryByReportDateInBase accountId="U0000001" currency="USD" reportDate="20250330" total="48000.00" />
+        <EquitySummaryByReportDateInBase accountId="U0000001" currency="USD" reportDate="20250331" total="50000.00" />
+        <EquitySummaryByReportDateInBase accountId="U0000001" currency="HKD" reportDate="20250331" total="390000.00" />
+        <EquitySummaryByReportDateInBase accountId="U0000001" currency="USD" reportDate="20250331" />
+      </EquitySummaryInBase>
+      <OpenPositions>
+        <OpenPosition accountId="U0000001" currency="USD" assetCategory="STK" symbol="NVDA" conid="4815747" reportDate="20250331" position="100" costBasisPrice="120.00" costBasisMoney="12000.00" markPrice="130.00" positionValue="13000.00" fifoPnlUnrealized="1000.00" percentOfNAV="25.00" multiplier="1" levelOfDetail="SUMMARY" />
+      </OpenPositions>
+    </FlexStatement>
+    <FlexStatement accountId="U0000002" fromDate="20250101" toDate="20250331">
+      <OpenPositions>
+        <OpenPosition accountId="U0000002" currency="USD" assetCategory="STK" symbol="NVDA" conid="4815747" reportDate="20250331" position="50" costBasisPrice="110.00" costBasisMoney="5500.00" markPrice="130.00" positionValue="6500.00" fifoPnlUnrealized="1000.00" percentOfNAV="12.50" multiplier="1" levelOfDetail="SUMMARY" />
+        <OpenPosition accountId="U0000002" currency="USD" assetCategory="STK" symbol="SMH" conid="265598" reportDate="20250331" position="100" costBasisPrice="180.00" costBasisMoney="18000.00" markPrice="200.00" positionValue="20000.00" fifoPnlUnrealized="2000.00" percentOfNAV="40.00" multiplier="1" levelOfDetail="SUMMARY" />
+      </OpenPositions>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>

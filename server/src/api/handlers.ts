@@ -20,6 +20,7 @@ export interface ApiContext {
   invalidateLedgerPreviews?: () => void;
   pendingImports?: Map<string, PendingImport>;
   readonly flexFetch?: () => Promise<Buffer>;
+  readonly equityFetch?: () => Promise<Buffer>;
 }
 
 export interface PendingImport {
@@ -30,12 +31,24 @@ export interface PendingImport {
 }
 
 const COOLDOWN_SETTING_KEY = "flex_cooldown_until";
+const NAV_COOLDOWN_SETTING_KEY = "nav_flex_cooldown_until";
 const COOLDOWN_MS = 30 * 60 * 1000;
 
 async function activeCooldownUntil(ctx: ApiContext): Promise<string | null> {
   const raw = await ctx.repo.getSetting(COOLDOWN_SETTING_KEY);
   if (!raw) return null;
   return Date.parse(raw) > Date.now() ? raw : null;
+}
+
+async function activeNavCooldownUntil(ctx: ApiContext): Promise<string | null> {
+  const raw = await ctx.repo.getSetting(NAV_COOLDOWN_SETTING_KEY);
+  if (!raw) return null;
+  const sep = raw.indexOf("|");
+  if (sep <= 0) return null;
+  const queryId = raw.slice(0, sep);
+  const until = raw.slice(sep + 1);
+  if (queryId !== ctx.config.navQueryId) return null;
+  return Date.parse(until) > Date.now() ? until : null;
 }
 
 function cooldownResult(until: string): ApiResult {
@@ -50,13 +63,23 @@ function cooldownResult(until: string): ApiResult {
   };
 }
 
-async function flexErrorResult(ctx: ApiContext, err: FlexApiError, queryId: string): Promise<ApiResult> {
+async function flexErrorResult(
+  ctx: ApiContext,
+  err: FlexApiError,
+  queryId: string,
+  purpose: "analysis" | "nav" = "analysis",
+): Promise<ApiResult> {
   if (err.code === "1025") {
-    if (queryId !== ctx.config.flexQueryId) {
+    const activeQueryId = purpose === "nav" ? ctx.config.navQueryId : ctx.config.flexQueryId;
+    if (queryId !== activeQueryId) {
       return { status: 429, body: { error: "原查询受到限流，当前查询已切换", code: err.code } };
     }
     const until = new Date(Date.now() + COOLDOWN_MS).toISOString();
-    await ctx.repo.setSetting(COOLDOWN_SETTING_KEY, until);
+    if (purpose === "nav") {
+      await ctx.repo.setSetting(NAV_COOLDOWN_SETTING_KEY, `${queryId}|${until}`);
+    } else {
+      await ctx.repo.setSetting(COOLDOWN_SETTING_KEY, until);
+    }
     return cooldownResult(until);
   }
   return { status: 502, body: { error: err.message, code: err.code } };
@@ -101,18 +124,25 @@ async function resolveCutoffDate(
 }
 
 export async function handleHealth(ctx: ApiContext): Promise<ApiResult> {
+  const analysisToken =
+    ctx.config.flexToken && ctx.config.flexToken !== "your_flex_token_here" && /^[A-Za-z0-9]+$/.test(ctx.config.flexToken)
+      ? ctx.config.flexToken
+      : "";
+  const navToken =
+    (ctx.config.navToken && /^[A-Za-z0-9]+$/.test(ctx.config.navToken) ? ctx.config.navToken : "") || analysisToken;
   return {
     status: 200,
     body: {
       ok: true,
       host: ctx.config.host,
-      hasNavCredentials: Boolean(ctx.config.navToken && ctx.config.navQueryId &&
-        /^[A-Za-z0-9]+$/.test(ctx.config.navToken) && /^\d+$/.test(ctx.config.navQueryId)),
+      hasFlexToken: Boolean(analysisToken || navToken),
+      hasNavCredentials: Boolean(navToken && ctx.config.navQueryId && /^\d+$/.test(ctx.config.navQueryId)),
       hasFlexCredentials:
-        Boolean(ctx.config.flexToken && ctx.config.flexToken !== "your_flex_token_here") &&
+        Boolean(analysisToken) &&
         Boolean(ctx.config.flexQueryId && ctx.config.flexQueryId !== "your_flex_query_id_here"),
       importCount: (await ctx.repo.listImports()).length,
       flexCooldownUntil: await activeCooldownUntil(ctx),
+      navCooldownUntil: await activeNavCooldownUntil(ctx),
     },
   };
 }
@@ -147,8 +177,8 @@ export async function handleGetPortfolio(ctx: ApiContext, cutoffOverride?: strin
   if (error) return error;
 
   const effectiveCutoff = cutoffDate || null;
-  const { positions, trades, cash } = await ctx.repo.readActivity(effectiveCutoff ?? undefined);
-  const summary = computePortfolioCostBasis(positions, trades, cash, effectiveCutoff);
+  const { positions, trades, cash, equitySummaries } = await ctx.repo.readActivity(effectiveCutoff ?? undefined);
+  const summary = computePortfolioCostBasis(positions, trades, cash, effectiveCutoff, equitySummaries);
   return { status: 200, body: summary };
 }
 
@@ -253,6 +283,29 @@ export async function handleSyncFlex(ctx: ApiContext): Promise<ApiResult> {
   }
 }
 
+export async function handleSyncEquity(ctx: ApiContext): Promise<ApiResult> {
+  const cooling = await activeNavCooldownUntil(ctx);
+  if (cooling) return cooldownResult(cooling);
+  if (!ctx.repo.importEquityXml) {
+    return { status: 501, body: { error: "当前账本不支持净清算同步" } };
+  }
+  const token = ctx.config.navToken || ctx.config.flexToken;
+  const queryId = ctx.config.navQueryId;
+  try {
+    const xmlBuffer = ctx.equityFetch
+      ? await ctx.equityFetch()
+      : await fetchFlexStatement({ token, queryId });
+    const summary = await ctx.repo.importEquityXml(xmlBuffer);
+    return { status: 200, body: summary };
+  } catch (err) {
+    if (err instanceof FlexApiError) return flexErrorResult(ctx, err, queryId, "nav");
+    if (err instanceof FlexParseError) {
+      return { status: 502, body: { error: err.message } };
+    }
+    throw err;
+  }
+}
+
 function upsertEnvVar(content: string, key: string, value: string): string {
   const re = new RegExp(`^[ \\t]*${key}[ \\t]*=.*$`, "gm");
   const line = `${key}=${value}`;
@@ -286,15 +339,23 @@ function writeCredentials(file: string, content: string): void {
 
 async function saveCredentials(ctx: ApiContext, body: unknown): Promise<ApiResult> {
   const b = (body ?? {}) as { purpose?: unknown; token?: unknown; queryId?: unknown };
-  const token = typeof b.token === "string" ? b.token.trim() : "";
-  const queryId = typeof b.queryId === "string" ? b.queryId.trim() : "";
-  if (!/^[A-Za-z0-9]+$/.test(token) || !/^\d+$/.test(queryId)) {
-    return { status: 400, body: { error: "Token 须为字母数字，Query ID 须为纯数字" } };
-  }
   // Older clients omitted purpose and only supported analysis.
   const purpose = b.purpose === undefined ? "analysis" : b.purpose;
   if (purpose !== "analysis" && purpose !== "nav") {
     return { status: 400, body: { error: "未知的 Flex 查询用途" } };
+  }
+  const rawToken = typeof b.token === "string" ? b.token.trim() : "";
+  const rawQueryId = typeof b.queryId === "string" ? b.queryId.trim() : "";
+  const savedFlexToken =
+    ctx.config.flexToken && ctx.config.flexToken !== "your_flex_token_here" ? ctx.config.flexToken : "";
+  const savedFlexQueryId =
+    ctx.config.flexQueryId && ctx.config.flexQueryId !== "your_flex_query_id_here" ? ctx.config.flexQueryId : "";
+  const token =
+    rawToken ||
+    (purpose === "nav" ? ctx.config.navToken || savedFlexToken : savedFlexToken || ctx.config.navToken);
+  const queryId = rawQueryId || (purpose === "nav" ? ctx.config.navQueryId : savedFlexQueryId);
+  if (!/^[A-Za-z0-9]+$/.test(token) || !/^\d+$/.test(queryId)) {
+    return { status: 400, body: { error: "Token 须为字母数字，Query ID 须为纯数字" } };
   }
   const existing = ctx.envPath && fs.existsSync(ctx.envPath) ? fs.readFileSync(ctx.envPath, "utf8") : "";
   const prefix = purpose === "nav" ? "IBKR_NAV_FLEX_" : "IBKR_FLEX_";
@@ -303,7 +364,8 @@ async function saveCredentials(ctx: ApiContext, body: unknown): Promise<ApiResul
   if (purpose === "nav") {
     if (ctx.envPath) writeCredentials(ctx.envPath, next);
     ctx.config = { ...ctx.config, navToken: token, navQueryId: queryId };
-    return { status: 200, body: { ok: true } };
+    const navCooldownUntil = await activeNavCooldownUntil(ctx);
+    return { status: 200, body: { ok: true, navCooldownUntil } };
   }
   const changed = queryId !== ctx.config.flexQueryId;
   const flexCooldownUntil = changed ? null : await activeCooldownUntil(ctx);

@@ -1,9 +1,18 @@
 export type FlexPurpose = "analysis" | "nav";
 
 export interface FlexStatus {
+  readonly hasFlexToken: boolean;
   readonly hasFlexCredentials: boolean;
   readonly hasNavCredentials: boolean;
   readonly flexCooldownUntil: string | null;
+  readonly navCooldownUntil: string | null;
+}
+
+export interface EquitySyncSummary {
+  readonly accountIds: readonly string[];
+  readonly snapshotsUpserted: number;
+  readonly latestReportDate: string | null;
+  readonly warnings: readonly ParsedWarning[];
 }
 
 export interface LocalLedger {
@@ -64,6 +73,14 @@ export interface PositionSnapshot {
   readonly strike: string | null;
   readonly expiry: string | null;
   readonly multiplier: string;
+  readonly percentOfNAV?: string | null;
+}
+
+export interface EquitySummarySnapshot {
+  readonly reportDate: string;
+  readonly accountId: string;
+  readonly currency: string;
+  readonly total: string;
 }
 
 export interface TradeRecord {
@@ -109,6 +126,7 @@ export interface ParsedFlexReport {
   readonly statementFrom: string | null;
   readonly statementTo: string | null;
   readonly positions: readonly PositionSnapshot[];
+  readonly equitySummaries: readonly EquitySummarySnapshot[];
   readonly trades: readonly TradeRecord[];
   readonly cashTransactions: readonly CashTransactionRecord[];
   readonly warnings: readonly ParsedWarning[];
@@ -208,6 +226,7 @@ export interface MergedPositionRow {
   readonly bookUnitCost: string | null;
   readonly markPrice: string | null;
   readonly marketValue: string;
+  readonly navWeightPercent: string | null;
   readonly unrealizedPnl: string;
   readonly stockRealizedPnl: string;
   readonly optionRealizedPnl: string;
@@ -231,6 +250,8 @@ export interface PortfolioSummary {
   readonly closedOrOptionOnly: readonly MergedPositionRow[];
   readonly totalBookCost: string;
   readonly totalMarketValue: string;
+  readonly totalNav: string | null;
+  readonly totalNavWeightPercent: string | null;
   readonly totalUnrealizedPnl: string;
   readonly totalStockRealizedPnl: string;
   readonly totalOptionRealizedPnl: string;
