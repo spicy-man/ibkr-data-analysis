@@ -761,3 +761,66 @@ tbody tr.clickable:hover {
   }
   .app-sidebar .tabs { flex-direction: row; overflow-x: auto; }
 }
+
+/* ===== 对齐 Family Fund：品牌块 + 导航 + 页头 ===== */
+.brand { display: flex; align-items: center; gap: 10px; padding: 2px 4px 4px; }
+.brand strong { display: block; color: var(--heading); font-size: 14px; line-height: 1.2; }
+.brand-sub { display: block; font-size: 10px; letter-spacing: 0.14em; color: var(--muted); }
+.brand-mark {
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px;
+  background: var(--accent); color: #fff; font-weight: 700; font-size: 13px;
+  box-shadow: var(--btn-shadow);
+}
+
+.ledger-select {
+  width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--card-soft); font: inherit; font-weight: 600; color: var(--ink);
+}
+
+.side-nav { display: flex; flex-direction: column; gap: 4px; }
+.side-nav-bottom { margin-top: auto; padding-top: 12px; border-top: 1px solid rgba(0, 0, 0, 0.06); }
+
+.nav-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 10px 12px; border: 1px solid transparent; border-radius: var(--radius-sm);
+  background: transparent; color: var(--muted); font: inherit; font-weight: 500; text-align: left; cursor: pointer;
+  transition: background-color 200ms ease, color 200ms ease, box-shadow 240ms ease, transform 240ms var(--smooth-ease);
+}
+.nav-item span { flex: 1; }
+.nav-item em {
+  font-style: normal; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+  background: rgba(0, 0, 0, 0.05);
+}
+.nav-item:hover:not(.active) { background: rgba(var(--accent-rgb), 0.07); color: var(--ink); }
+.nav-item.active { background: var(--accent); color: #fff; box-shadow: var(--btn-shadow); }
+.nav-item.active em { background: rgba(255, 255, 255, 0.22); }
+.nav-item:focus-visible { outline: 3px solid rgba(var(--accent-rgb), 0.22); outline-offset: 2px; }
+
+.page-header {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+  margin-bottom: 16px; padding: 14px 22px;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  box-shadow: var(--surface-shadow);
+}
+.page-header h1 { margin: 0; font-family: "Outfit Variable", var(--font-sans); font-size: 22px; color: var(--heading); letter-spacing: -0.02em; }
+.header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+.header-meta {
+  display: inline-flex; align-items: center; gap: 12px; min-height: 38px; padding: 0 12px;
+  border: 1px solid rgba(var(--accent-rgb), 0.14); border-radius: var(--radius-md);
+  background: rgba(var(--accent-rgb), 0.035);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 5px 14px -10px rgba(var(--accent-rgb), 0.2);
+}
+.header-meta .system-time { font-size: 12px; font-weight: 600; color: var(--muted); }
+.meta-field {
+  display: inline-flex; align-items: center; gap: 6px; padding-left: 12px;
+  border-left: 1px solid rgba(var(--accent-rgb), 0.16); font-size: 12px; color: var(--muted); white-space: nowrap;
+}
+.meta-field input { border: 0; background: transparent; font: inherit; font-weight: 600; color: var(--ink); }
+
+.settings-panel { padding: 18px 22px; }
+.section-title { margin: 0 0 12px; font-size: 16px; color: var(--heading); }
+.settings-panel .flex-queries { display: flex; flex-direction: column; gap: 10px; }
+.settings-panel .flex-queries .control-group { flex-wrap: wrap; }
+
+.app-sidebar .tabs { display: none; }

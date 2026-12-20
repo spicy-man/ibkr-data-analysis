@@ -163,6 +163,13 @@ function PositionTable({
   );
 }
 
+function NavIcon({ d }: { d: string }) {
+  return (
+    <svg className="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
+  );
+}
+
 export function App({ ledgers, selected, selectLedger }: {
   ledgers: LocalLedger[];
   selected?: LocalLedger;
@@ -176,75 +183,130 @@ export function App({ ledgers, selected, selectLedger }: {
       ? new Date(state.flexCooldownUntil).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
       : null;
 
-  const tabs: ReadonlyArray<{ id: ActiveTab; label: string }> = [
-    { id: "open", label: `当前合并持仓 (${portfolio?.openPositions.length ?? 0})` },
-    { id: "closed", label: `已清仓 / 纯期权 (${portfolio?.closedOrOptionOnly.length ?? 0})` },
-    { id: "calendar", label: `日历流水 (${state.calendar.length})` },
-    { id: "imports", label: `导入记录 (${state.imports.length})` },
+  const [showSettings, setShowSettings] = useState(false);
+  const tabs: ReadonlyArray<{ id: ActiveTab; label: string; count: number; icon: string }> = [
+    { id: "open", label: "当前合并持仓", count: portfolio?.openPositions.length ?? 0, icon: "M3 12l9-8 9 8M5 10v10h14V10" },
+    { id: "closed", label: "已清仓 / 纯期权", count: portfolio?.closedOrOptionOnly.length ?? 0, icon: "M4 4h16v16H4zM8 12l3 3 5-6" },
+    { id: "calendar", label: "日历流水", count: state.calendar.length, icon: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4" },
+    { id: "imports", label: "导入记录", count: state.imports.length, icon: "M12 3v12m0 0l-4-4m4 4l4-4M4 20h16" },
   ];
 
   return (
     <div className="app-shell">
       <aside className="app-sidebar">
-      <header className="topbar">
-        <div>
-          {selected && <label>当前账本 <select value={selected.ledgerId}
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">IB</span>
+          <div>
+            <strong>IBKR 持仓分析</strong>
+            <span className="brand-sub">COST BASIS ANALYZER</span>
+          </div>
+        </div>
+        {selected && (
+          <select className="ledger-select" aria-label="当前账本" value={selected.ledgerId}
             disabled={!!state.savingPurpose || state.syncing || state.importing || state.confirming || state.deleting || state.loading}
             onChange={event => selectLedger(event.target.value)}>
             {ledgers.map(item => <option key={item.ledgerId} value={item.ledgerId}>{item.name}</option>)}
-          </select></label>}
-          <h1>IBKR 持仓与真实摊薄成本分析器</h1>
-          <p className="subtitle">
-            {selected ? selected.accountIds.join("、") : "本地独立账本"} · USD 美股 · 本地数据存储
-            {portfolio?.asOfDate ? ` · 最新持仓快照：${portfolio.asOfDate}` : ""}
-          </p>
-        </div>
-
-        <div className="toolbar">
-          <div className="control-group">
-            <label htmlFor="cutoff-date">起始计算日</label>
+          </select>
+        )}
+        <nav className="side-nav" aria-label="主导航">
+          {tabs.map(tab => (
+            <button key={tab.id}
+              className={!showSettings && state.activeTab === tab.id ? "nav-item active" : "nav-item"}
+              onClick={() => { setShowSettings(false); dashboardStore.setTab(tab.id); }}>
+              <NavIcon d={tab.icon} />
+              <span>{tab.label}</span>
+              <em>{tab.count}</em>
+            </button>
+          ))}
+        </nav>
+        <nav className="side-nav side-nav-bottom" aria-label="设置">
+          <button className={showSettings ? "nav-item active" : "nav-item"} onClick={() => setShowSettings(true)}>
+            <NavIcon d="M12 15a3 3 0 100-6 3 3 0 000 6zM19 12l2-1-2-4-2 .6a7 7 0 00-1.6-.9L15 4h-4l-.4 2.7a7 7 0 00-1.6.9L7 7l-2 4 2 1a7 7 0 000 2l-2 1 2 4 2-.6c.5.4 1 .7 1.6.9L11 22h4l.4-2.7c.6-.2 1.1-.5 1.6-.9l2 .6 2-4-2-1c.1-.7.1-1.3 0-2z" />
+            <span>Flex 凭证与设置</span>
+          </button>
+        </nav>
+      </aside>
+      <main className="app-main">
+        <header className="page-header">
+          <div>
+            <h1>{showSettings ? "Flex 凭证与设置" : "持仓与真实摊薄成本"}</h1>
+            <p className="subtitle">
+              {selected ? selected.accountIds.join("、") : "本地独立账本"} · USD 美股 · 本地数据存储
+            </p>
+          </div>
+          <div className="header-actions">
+            <div className="header-meta">
+              <span className="system-time">
+                {portfolio?.asOfDate ? `快照 ${portfolio.asOfDate}` : "暂无快照"}
+              </span>
+              <label className="meta-field" htmlFor="cutoff-date">
+                起始计算日
+                <input
+                  id="cutoff-date"
+                  type="date" disabled={state.deleting}
+                  value={state.cutoffDate}
+                  onChange={(e) => {
+                    void dashboardStore.updateCutoffDate(e.target.value);
+                  }}
+                />
+              </label>
+            </div>
             <input
-              id="cutoff-date"
-              type="date" disabled={state.deleting}
-              value={state.cutoffDate}
+              ref={fileInputRef}
+              type="file"
+              accept=".xml"
+              multiple
+              hidden
               onChange={(e) => {
-                void dashboardStore.updateCutoffDate(e.target.value);
+                void dashboardStore.importXmlFiles(e.target.files);
+                e.target.value = "";
               }}
             />
+            <button
+              className="btn"
+              disabled={state.importing || state.deleting}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {state.importing ? "导入中..." : "导入历史 XML"}
+            </button>
+            <button
+              className="btn btn-primary"
+              disabled={state.deleting || !!state.savingPurpose || state.syncing || !state.hasFlexCredentials || coolingUntil !== null}
+              title={coolingUntil ? `IBKR 限流冷却中，${coolingUntil} 后可再试` : state.hasFlexCredentials ? "从 IBKR Flex 拉取最新报文并预览" : "请先填写 Flex 凭证"}
+              onClick={() => {
+                void dashboardStore.syncFlex();
+              }}
+            >
+              {state.syncing ? "正在请求报表，可能需要几分钟…" : coolingUntil ? `冷却中（${coolingUntil} 后）` : "同步持仓分析"}
+            </button>
           </div>
+        </header>
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xml"
-            multiple
-            hidden
-            onChange={(e) => {
-              void dashboardStore.importXmlFiles(e.target.files);
-              e.target.value = "";
-            }}
-          />
-          <button
-            className="btn"
-            disabled={state.importing || state.deleting}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            {state.importing ? "导入中..." : "导入历史 XML"}
-          </button>
 
-          <button
-            className="btn btn-primary"
-            disabled={state.deleting || !!state.savingPurpose || state.syncing || !state.hasFlexCredentials || coolingUntil !== null}
-            title={coolingUntil ? `IBKR 限流冷却中，${coolingUntil} 后可再试` : state.hasFlexCredentials ? "从 IBKR Flex 拉取最新报文并预览" : "请先填写 Flex 凭证"}
-            onClick={() => {
-              void dashboardStore.syncFlex();
-            }}
-          >
-            {state.syncing ? "正在请求报表，可能需要几分钟…" : coolingUntil ? `冷却中（${coolingUntil} 后）` : "同步持仓分析"}
+      <ImportPreviewModal queue={state.previewQueue} />
+
+      {state.error && (
+        <div className="banner banner-error">
+          <span>{state.error}</span>
+          <button className="btn" onClick={() => dashboardStore.clearNotice()}>
+            关闭
           </button>
         </div>
-        <details className="flex-details">
-        <summary>Flex 凭证设置</summary>
+      )}
+
+      {state.notice && (
+        <div className="banner banner-info">
+          <span>{state.notice}</span>
+          <button className="btn" onClick={() => dashboardStore.clearNotice()}>
+            关闭
+          </button>
+        </div>
+      )}
+
+
+        {showSettings && (
+          <section className="panel settings-panel">
+            <h2 className="section-title">Flex 凭证</h2>
         <div className="flex-queries">
           {(["analysis", "nav"] as const).map(purpose => {
             const analysis = purpose === "analysis";
@@ -277,43 +339,10 @@ export function App({ ledgers, selected, selectLedger }: {
           })}
           <p className="subtitle">净值查询仅保存配置，净值同步由 Family Fund 执行。</p>
         </div>
-        </details>
-      </header>
-      <nav className="tabs">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            className={state.activeTab === tab.id ? "tab-btn active" : "tab-btn"}
-            onClick={() => dashboardStore.setTab(tab.id)}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </nav>
-      </aside>
-      <main className="app-main">
+          </section>
+        )}
 
-      <ImportPreviewModal queue={state.previewQueue} />
-
-      {state.error && (
-        <div className="banner banner-error">
-          <span>{state.error}</span>
-          <button className="btn" onClick={() => dashboardStore.clearNotice()}>
-            关闭
-          </button>
-        </div>
-      )}
-
-      {state.notice && (
-        <div className="banner banner-info">
-          <span>{state.notice}</span>
-          <button className="btn" onClick={() => dashboardStore.clearNotice()}>
-            关闭
-          </button>
-        </div>
-      )}
-
-      {portfolio && (
+      {!showSettings && portfolio && (
         <section className="kpi-grid">
           <div className="kpi-card">
             <div className="kpi-label">在手账面总成本</div>
@@ -357,7 +386,7 @@ export function App({ ledgers, selected, selectLedger }: {
       )}
 
 
-      <section className="panel">
+      {!showSettings && <section className="panel">
         {state.loading && !portfolio ? (
           <div className="empty-state">正在加载本地账本...</div>
         ) : state.activeTab === "open" ? (
@@ -452,7 +481,7 @@ export function App({ ledgers, selected, selectLedger }: {
             </table>
           </div>
         )}
-      </section>
+      </section>}
 
       {state.selectedConid && (
         <div className="drawer-backdrop" onClick={() => dashboardStore.closeLedger()}>
