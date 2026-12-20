@@ -287,7 +287,7 @@ function FlowCard({ item, x, cardW, side }: { item: PositionedNode; x: number; c
       : node.kind === "buy"
         ? `买 ${node.label}${node.isNewPosition ? " (新)" : ""}`
         : node.label,
-    15,
+    18,
   );
   const subtitle = truncateText(
     node.kind === "sell"
@@ -299,7 +299,7 @@ function FlowCard({ item, x, cardW, side }: { item: PositionedNode; x: number; c
           : node.kind === "deficit"
             ? "买入超出资金池（融资/补金）"
             : "调仓完成后留在资金池",
-    38,
+    44,
   );
   const rec = isTrade ? recoveryTransition(node.beforeRecoveryPercent, node.afterRecoveryPercent) : null;
   const nav = isTrade ? navWeightTransition(node.beforeNavWeightPercent, node.afterNavWeightPercent) : null;
@@ -308,18 +308,18 @@ function FlowCard({ item, x, cardW, side }: { item: PositionedNode; x: number; c
     <g>
       <rect x={x} y={item.y} width={cardW} height={item.height} rx="8" fill={colors.fill} stroke={colors.stroke} strokeWidth="1" />
       <rect x={isLeft ? x : x + cardW - 4} y={item.y} width="4" height={item.height} rx="2" fill={colors.accent} />
-      <text x={textX} y={item.y + 18} fontSize="12" fontWeight="700" fill="#1f2937">{title}</text>
-      <text x={rightEdge} y={item.y + 18} textAnchor="end" fontSize="12" fontWeight="700" fill={colors.accent}>
+      <text x={textX} y={item.y + 20} fontSize="13" fontWeight="700" fill="#1f2937">{title}</text>
+      <text x={rightEdge} y={item.y + 20} textAnchor="end" fontSize="13" fontWeight="700" fill={colors.accent}>
         {isLeft ? `+${money2(node.amount)}` : money2(node.amount)}
       </text>
-      <text x={textX} y={item.y + 34} fontSize="10.5" fill="#475569">{subtitle}</text>
+      <text x={textX} y={item.y + 38} fontSize="11.5" fill="#475569">{subtitle}</text>
       {rec && (
-        <text x={textX} y={item.y + 49} fontSize="10" fontWeight="600" fill={rec.color}>
-          {truncateText(rec.text, nav ? 26 : 38)}
+        <text x={textX} y={item.y + 54} fontSize="11" fontWeight="600" fill={rec.color}>
+          {truncateText(rec.text, nav ? 30 : 44)}
         </text>
       )}
       {nav && (
-        <text x={rightEdge} y={item.y + 49} textAnchor="end" fontSize="10" fontWeight="600" fill="#475569">
+        <text x={rightEdge} y={item.y + 54} textAnchor="end" fontSize="11" fontWeight="600" fill="#475569">
           {nav}
         </text>
       )}
@@ -338,17 +338,17 @@ function SankeySvg({
   zoom: number;
   svgRef: React.RefObject<SVGSVGElement | null>;
 }) {
-  const width = 840;
-  const cardH = 58;
-  const gap = 8;
+  const width = 960;
+  const cardH = 64;
+  const gap = 10;
   const maxRows = Math.max(result.flowSources.length, result.flowTargets.length, 1);
-  const contentH = Math.max(104, maxRows * cardH + Math.max(0, maxRows - 1) * gap);
+  const contentH = Math.max(114, maxRows * cardH + Math.max(0, maxRows - 1) * gap);
   const topBase = 118;
   const height = topBase + contentH + 18;
 
   const leftX = 20;
-  const cardW = 266;
-  const poolW = 114;
+  const cardW = 312;
+  const poolW = 128;
   const poolX = (width - poolW) / 2;
   const rightX = width - 20 - cardW;
   const colH = (n: number) => n * cardH + Math.max(0, n - 1) * gap;
@@ -441,9 +441,9 @@ function TimelineSvg({
 }) {
   const validSteps: RebalanceStepResult[] = result.steps.filter((s) => s.error === null);
   const cols = 3;
-  const width = 840;
-  const cardW = 248;
-  const cardH = 98;
+  const width = 960;
+  const cardW = 288;
+  const cardH = 104;
   const gapX = 28;
   const gapY = 16;
   const rows = Math.max(1, Math.ceil(validSteps.length / cols));
@@ -495,20 +495,20 @@ function TimelineSvg({
             <text x={x + 32} y={y + 22.5} textAnchor="middle" fontSize="10" fontWeight="700" fill="#ffffff">
               Step {idx + 1}
             </text>
-            <text x={x + 60} y={y + 23} fontSize="12" fontWeight="700" fill="#1f2937">
-              {truncateText(`${isSell ? "卖" : "买"} ${step.symbol}`, 10)}
+            <text x={x + 60} y={y + 23} fontSize="12.5" fontWeight="700" fill="#1f2937">
+              {truncateText(`${isSell ? "卖" : "买"} ${step.symbol}`, 12)}
             </text>
-            <text x={x + cardW - 10} y={y + 23} textAnchor="end" fontSize="11.5" fontWeight="700" fill={colors.accent}>
+            <text x={x + cardW - 10} y={y + 23} textAnchor="end" fontSize="12" fontWeight="700" fill={colors.accent}>
               {signedMoney2(step.cashFlow)}
             </text>
-            <text x={x + 10} y={y + 45} fontSize="10.5" fill="#334155">
+            <text x={x + 10} y={y + 47} fontSize="11.5" fill="#334155">
               数量 {qty2(absQty)} 股 · 计划价 {money2(step.price)}
             </text>
-            <text x={x + 10} y={y + 63} fontSize="10.5" fontWeight="600" fill="#1e293b">
-              {truncateText(`摊薄：${unitCostTransition(step.beforeUnitCost, step.afterUnitCost)}`, 34)}
+            <text x={x + 10} y={y + 66} fontSize="11.5" fontWeight="600" fill="#1e293b">
+              {truncateText(`摊薄：${unitCostTransition(step.beforeUnitCost, step.afterUnitCost)}`, 38)}
             </text>
-            <line x1={x + 10} y1={y + 73} x2={x + cardW - 10} y2={y + 73} stroke="#e2e8f0" strokeWidth="1" />
-            <text x={x + 10} y={y + 88} fontSize="10.5" fontWeight="600" fill={poolNeg ? "#b91c1c" : "#15803d"}>
+            <line x1={x + 10} y1={y + 77} x2={x + cardW - 10} y2={y + 77} stroke="#e2e8f0" strokeWidth="1" />
+            <text x={x + 10} y={y + 93} fontSize="11.5" fontWeight="600" fill={poolNeg ? "#b91c1c" : "#15803d"}>
               步后资金池：{money2(step.cashPoolAfter)}{poolNeg ? "（缺口）" : ""}
             </text>
           </g>
@@ -560,7 +560,7 @@ export function RebalanceDiagram({ planName, result }: { planName: string; resul
   function exportPng() {
     const svg = svgRef.current;
     if (!svg) return;
-    const width = svg.viewBox.baseVal.width || 840;
+    const width = svg.viewBox.baseVal.width || 960;
     const height = svg.viewBox.baseVal.height || 300;
     const scale = 2;
     const url = createSvgBlobUrl(svg);
