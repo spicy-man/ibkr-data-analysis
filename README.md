@@ -1,34 +1,45 @@
 # IBKR 持仓与真实摊薄成本分析器
 
-Family Fund 独立孵化的投资分析子项目。参见[集成计划](docs/INTEGRATION.md)、[开发规范](AGENTS.md)和[UI 设计规范](docs/DESIGN_SYSTEM.md)。
+这是一个本地运行的 IBKR 美股多账户持仓与真实摊薄成本分析工具，使用 Node.js 24、TypeScript、Express、SQLite 和 React 构建。它同时包含 Cloudflare D1 仓储适配器和 Worker 路由处理器，已完成与 Family Fund 的单 Worker 双 D1 集成。本仓库保留当前开源里程碑版本，后续功能在主项目中继续开发。
 
-完全运行在本地的 IBKR 美股（USD）多子账号合并持仓与真实摊薄成本分析工具，基于 **Node.js 24 + TypeScript + Express + React（禁用 `useEffect`）** 构建。
+相关文档见 [集成说明](docs/INTEGRATION.md)、[架构与开发记录](docs/DEVELOPMENT_PLAN.md)、[UI 设计规范](docs/DESIGN_SYSTEM.md)、[开源项目对比](docs/OPEN_SOURCE_REVIEW.md) 和 [工程规范](AGENTS.md)。
 
-## 核心原则
+## 功能范围
 
-- **数据仅限本地**：所有 IBKR 凭证、原始 Flex Query XML、SQLite 数据库和分析结果均保存在本地 `data/` 与 `.env`，由 `.gitignore` 和 `scripts/check-no-sensitive-data.mjs` 双重拦截，严禁上传。
-- **仅监听回环地址**：Express 服务强制绑定 `127.0.0.1`（非回环配置会被启动校验直接拒绝）。
-- **精确财务计算**：使用 `server/src/money.ts` 提供的 `BigInt` 定点数（`SCALE = 8`）进行全部财务累加，严禁原生 `number` 浮点误差，佣金不双算。
-- **禁用 React `useEffect`**：`web/src/` 内禁止使用 `useEffect` / `useLayoutEffect`，统一通过外部 store + `useSyncExternalStore` + 显式事件回调驱动。
-- **规范流程**：详见 [AGENTS.md](AGENTS.md) 与 [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md)。
+- 合并多个 IBKR 子账户的 USD 股票与期权持仓，按 `conid` 和 `underlyingConid` 归集，不按代码合并。
+- 从 IBKR 账面成本扣除起算日以来的正股已实现盈亏、期权已实现盈亏、股息、预扣税和可归属个股的其他费用，计算真实摊薄成本。
+- 同步各子账户净清算 NAV，计算合并持仓占净清算比例。
+- 提供单标的仓位推演、跨标的组合调仓计划、IBKR Tiered 阶梯佣金估算，以及调仓计划图 SVG 和 PNG 导出。
+- 提供按日历汇总的交易与现金流水视图，以及单标的下钻明细。
+- 支持手动导入历史 Flex Query XML 和 IBKR Flex Web Service 在线增量拉取。导入前展示新增、变更与持仓差异预览，确认后再写入。
+- 提供 Cloudflare D1 异步仓储与本地 SQLite 导出脚本，用于单 Worker 双 D1 云端部署。
 
-## 快速启动（一键启动器）
+## 运行边界与精度约定
 
-环境要求：**Node.js >= 24.0.0**。
+- 本地服务固定绑定 `127.0.0.1`，启动校验会拒绝非回环地址配置。
+- 本地凭证、原始 XML、SQLite 数据库和导出文件全部保存在 `.env` 与 `data/`，由 `.gitignore` 和 `scripts/check-no-sensitive-data.mjs` 拦截，不进入 Git。
+- 金额、数量和盈亏全部使用 `server/src/money.ts` 的 BigInt 定点数运算，保留 8 位小数，不产生二进制浮点误差。
+- 核算引擎只处理 USD 的 `STK` 和 `OPT` 记录，其他币种或资产类型会被隔离并输出告警。
+- `web/src/` 禁用 `useEffect` 和 `useLayoutEffect`，页面状态通过外部 store、`useSyncExternalStore` 和显式事件回调更新。
 
-- **macOS**：双击 `start-macos.command`（或在终端执行 `./start-macos.command`）
-- **Windows**：双击 `start-windows.bat`
+## 快速启动
 
-启动器会自动完成以下步骤：
-1. 校验 Node.js >= 24
-2. 首次运行或缺少 saxes 时执行 `npm install`
-3. 启动前执行 `npm run build:web`
-4. 仅独立模式首次运行且数据库不存在时，自动导入数据目录下的 XML
-5. 自动打开本地浏览器并启动 `node server/src/index.ts`
+本机需要安装 Node.js 24 或更高版本。
+
+- macOS 用户双击 `start-macos.command`，或在终端运行 `./start-macos.command`。
+- Windows 用户双击 `start-windows.bat`。
+
+启动脚本按顺序执行五步操作：
+
+1. 检查 Node.js 版本不低于 24。
+2. 首次运行或缺少 `saxes` 依赖时执行 `npm install`。
+3. 执行 `npm run build:web` 构建前端页面。
+4. 独立模式首次运行且数据库不存在时，自动导入 `data/` 目录下的 XML 文件。
+5. 启动 `node server/src/index.ts` 并打开本地浏览器。
 
 ## 多账本与子账户映射
 
-默认沿用独立库。要启用多账本，在本机数据目录创建 `ledgers.json`（默认路径为 `data/ledgers.json`），重启服务后在网页选择账本。以下用占位符示意，使用时将 ACCOUNT1 和 ACCOUNT2 替换为报表上的账户号。
+默认使用独立库 `data/ibkr.db` 和归档目录 `data/raw_xml/`。如需隔离多套账本，在数据目录创建 `data/ledgers.json` 后重启服务，打开网页即可切换账本。下面示例中的账户号为占位符，使用时替换为实际报表账户号：
 
 ```json
 [
@@ -37,72 +48,84 @@ Family Fund 独立孵化的投资分析子项目。参见[集成计划](docs/INT
 ]
 ```
 
-同一账本可在 `accountIds` 中填写多个报表账户号。每个账户只归属一个账本。不同用途的 Query 可以覆盖同一账户。多账户报表请选择按账户分列（Account-by-Account Bundle）。任何越界账户都会导致整份报表被拒绝，缺少预期账户时预览会提示数据不完整。
+每个账本可在 `accountIds` 中配置多个子账户，同一子账户只能归属一个账本。多账户 Flex 报表需要选择按账户分列模式。导入或同步时若出现未授权账户，程序会拒绝整份报表且不归档；若缺少预期账户，预览会提示数据不完整。
 
-- `ledgerId` 是稳定标识，可修改显示名称。首次打开后锁定账户集合，变更归属需单独迁移。请保留配置文件，已有具名目录却缺少配置时服务会拒绝启动。
-- 每个账本在 `ledgers/` 下有独立的 SQLite、XML 归档和凭证文件。首次切到账本后在页面按用途配置查询。切换会清空当前页面的预览。旧独立库、历史 XML 和根目录凭证不会自动迁入。
-- 本机操作者可访问所有配置的账本。页面会话用于隔离操作，尚未接入 Family Fund 用户权限。
-- 命令行需显式指定账本，例如 `IBKR_LEDGER_ID=family node server/src/cli.ts summary`。导入示例为 `IBKR_LEDGER_ID=family node server/src/cli.ts import report.xml`。多文件导入在写入前先核对整批账户。
+- `ledgerId` 为稳定主键，显示名称可随时修改。账本首次打开后会锁定账户集合，修改归属需要单独迁移。已有具名账本目录但缺少配置文件时，服务会拒绝启动。
+- 具名账本的数据、XML 归档和凭证文件分别存放在 `data/ledgers/` 下的独立目录中。切换账本会清空当前预览。旧独立库、历史 XML 和根目录 `.env` 不会自动迁入。
+- 命令行通过环境变量指定账本，例如 `IBKR_LEDGER_ID=family node server/src/cli.ts summary` 或 `IBKR_LEDGER_ID=family node server/src/cli.ts import report.xml`。
 
-## IBKR Flex Query 配置与增量同步
+## IBKR Flex Query 配置与同步
 
-### 按用途保存查询
+### 按用途保存凭证
 
-每个账本可以分别保存一组持仓分析凭证和一组净值（NAV）凭证。两种查询可覆盖相同的子账户，也可填写同一个 Token。保存后输入框清空，页面仅显示是否已配置。更新其中一组时，另一组保持原值。
+每个账本可分别保存持仓分析凭证和净清算 NAV 凭证，两组查询可覆盖相同子账户并共用同一个 Token。保存后输入框自动清空，界面只显示是否已配置。
 
-- **持仓分析**使用原有的 `IBKR_FLEX_TOKEN` 和 `IBKR_FLEX_QUERY_ID`。点击「同步持仓分析」才会拉取报表并预览。
-- **净值 NAV** 使用 `IBKR_NAV_FLEX_TOKEN` 和 `IBKR_NAV_FLEX_QUERY_ID`。当前只在本地保存配置。Family Fund 仍负责净值同步，两边没有自动传递凭证。
+- 持仓分析使用 `IBKR_FLEX_TOKEN` 和 `IBKR_FLEX_QUERY_ID`，点击同步按钮后先拉取并预览，确认后再入库。
+- 净清算 NAV 使用 `IBKR_NAV_FLEX_TOKEN` 和 `IBKR_NAV_FLEX_QUERY_ID`，用于更新各子账户最新净清算余额。
 
-具名账本只读取自己的凭证文件。独立模式继续使用项目根目录的 `.env`。仅配置 NAV 时，持仓同步按钮不可用。
+独立模式将凭证保存在项目根目录 `.env`，具名账本保存在各自的凭证文件中。仅配置 NAV 凭证时，持仓同步按钮处于禁用状态。
 
-### 持仓分析必需勾选节点与字段（勾选需要合并的所有子账号）
+### 持仓分析必需字段
 
-- **Open Positions**：`conid`、`underlyingConid`、`symbol`、`assetCategory`、`position`、`costBasisMoney`、`costBasisPrice`、`markPrice`、`currency`
-- **Trades**：`tradeID`、`tradeDate`、`assetCategory`、`conid`、`underlyingConid`、`buySell`、`quantity`、`tradePrice`、`ibCommission`、`fifoPnlRealized`、`notes`、`currency`
-- **Cash Transactions**：`transactionID`、`reportDate`、`type`、`conid`、`underlyingConid`、`symbol`、`amount`、`currency`、`description`
+在 IBKR 后台配置 Activity Flex Query 时，勾选需要合并的全部子账户以及以下区段和字段：
 
-更换 Query ID 不会切换账本。未启用多账本时，请勿在同一数据目录混入不同账本的报表。
+- `Open Positions`：`conid`、`underlyingConid`、`symbol`、`assetCategory`、`position`、`costBasisMoney`、`costBasisPrice`、`markPrice`、`currency`、`percentOfNAV`。
+- `Trades`：`tradeID`、`tradeDate`、`assetCategory`、`conid`、`underlyingConid`、`buySell`、`quantity`、`tradePrice`、`ibCommission`、`fifoPnlRealized`、`notes`、`currency`。
+- `Cash Transactions`：`transactionID`、`reportDate`、`type`、`conid`、`underlyingConid`、`symbol`、`amount`、`currency`、`description`。
+- `Equity Summary in Base`：净清算 NAV 查询需勾选 `reportDate`、`accountId`、`currency`、`total`。
 
-### 独立模式日常同步建议
+### 日常同步建议
 
-1. 在本地仓库根目录复制 `.env.example` 为 `.env`，填入 `IBKR_FLEX_TOKEN`、`IBKR_FLEX_QUERY_ID`（严禁提交到 git）。
-2. **时间范围建议设为最近 30 天（或年初至今 YTD）**，而非“仅昨天”。SQLite 仓储层按唯一主键做幂等去重，重叠拉取不会重复入账，还能顺手捕获股息/预扣税冲销和 T+1 费用微调。
-3. **冷启动历史数据**：IBKR Flex Web Service 单次最多查询约 365 天，更早的历史记录可在 IBKR 后台手动导出 XML 后放到 `data/` 或点击页头「导入历史 XML」上传，导入记录可在「当前合并持仓」页底部查看；导入后原始报表保存在 `data/raw_xml/`，索引和明细保存在 `data/ibkr.db`。
-4. **定期备份**：请定期将本地 `data/ibkr.db` 备份到你信任的本地磁盘或加密存储中（切勿放进 Git 仓库）。
+1. 复制 `.env.example` 为 `.env` 并填写 `IBKR_FLEX_TOKEN` 和 `IBKR_FLEX_QUERY_ID`，或在网页端「Flex 凭证与设置」中保存。
+2. 将 Flex Query 时间范围设为最近 30 天或年初至今，不要只拉取昨天。仓储层按业务主键幂等去重，重叠导入不会重复记账，同时可以捕获股息冲销和次日费用调整。
+3. IBKR Flex Web Service 单次最多查询约 365 天。更早的历史记录可在 IBKR 后台手动导出 XML，再通过页头「导入历史 XML」按钮上传，或放入 `data/` 后使用 CLI 导入。
+4. 定期备份本地 `data/ibkr.db` 到可信磁盘或加密介质，不要放入 Git 仓库。
 
-## 摊薄成本口径与 FIFO 说明
+## 摊薄成本计算口径
 
-对于同一 `underlyingConid` 及可配置的 `cutoffDate`（`YYYY-MM-DD`，仅统计 `event_date >= cutoffDate` 的流水）：
+针对同一 `underlyingConid` 和可配置的起算日 `cutoffDate`，仅统计 `event_date >= cutoffDate` 的记录：
 
 - `netDilutionOffset = stockRealizedPnl + optionRealizedPnl + dividends + withholdingTax + stockOtherFees`
 - `dilutedTotalCost = bookCostTotal - netDilutionOffset`
-- `dilutedUnitCost = dilutedTotalCost / abs(openQty)`（若累计净收益超过本金，单价为负，代表已回本）
-- **账户级资金隔离**：`Deposits/Withdrawals`、`Broker Interest Received/Paid` 以及无 `underlyingConid` 的 `Other Fees` 不会摊薄到个股。
-- **日内交易 FIFO 跳变自动抵消**：高频做 T 时，IBKR 按 FIFO 规则平掉老仓位会让客户端显示的 `bookUnitCost` 突然跳变；但同一份差额会同步进入 `stockRealizedPnl`。在 `bookCostTotal - stockRealizedPnl` 公式下，两者相减后**摊薄总成本与摊薄均价不会因为 FIFO 配对顺序而失真**。
+- `dilutedUnitCost = dilutedTotalCost / abs(openQty)`，累计净收益超过账面本金时单价为负，表示已回本。
 
-## 常用 CLI 与本地验证命令
+`fifoPnlRealized` 和 `costBasisMoney` 已包含对应交易佣金，公式不重复扣费。出入金、账户级利息和缺少 `underlyingConid` 的费用单独统计，不摊入个股成本。
+
+高频做 T 时，IBKR 按 FIFO 规则平掉较早批次会导致账面单价跳变，但同一笔差额会同步进入 `stockRealizedPnl`。在 `bookCostTotal - stockRealizedPnl` 公式下，两者相抵，摊薄总成本和摊薄单价不受 FIFO 配对顺序影响。
+
+## Cloudflare D1 适配与本地迁移
+
+项目包含用于 Cloudflare Workers 的独立模块，不依赖本地文件系统和 Express：
+
+- 多账本 D1 建表脚本位于 [server/src/db/d1Schema.sql](server/src/db/d1Schema.sql)。
+- 异步 D1 仓储适配器位于 [server/src/db/d1Repository.ts](server/src/db/d1Repository.ts)。
+- Worker API 路由与 AES-GCM 加密凭据处理位于 [server/src/cloudflare/workerHandler.ts](server/src/cloudflare/workerHandler.ts)。
+- 前端通过 `VITE_BASE_PATH=/ibkr/ npm run build:web` 生成子路径静态产物。
+- 使用 `node scripts/export-d1-sql.mjs data/ibkr.db data/d1-migration.sql default` 可从本地数据库安全导出 D1 迁移 SQL，脚本会先复制临时副本并剥离本地文件路径与冷却键。
+
+## 常用命令
 
 ```bash
-# 手动批量导入本地历史 XML
+# 批量导入本地历史 XML
 node server/src/cli.ts import data/*.xml
 
-# 打印当前数据库聚合摘要（可指定 cutoffDate）
+# 输出持仓与摊薄摘要，可附加起算日
 node server/src/cli.ts summary
 node server/src/cli.ts summary 2025-07-01
 
-# 隐私防泄漏与 React useEffect 禁令扫描
+# 隐私防泄漏与 React useEffect 检查
 npm run check:guard
 
-# 后端核心单元测试
-npm run test:server
+# 运行全部测试
+npm test
 
-# 前后端 TypeScript 类型检查
+# TypeScript 类型检查
 npm run typecheck
 
 # 构建前端静态资源
 npm run build:web
 ```
 
-## License
+## 许可证
 
-[MIT](LICENSE)
+本项目采用 [MIT](LICENSE) 许可证。
