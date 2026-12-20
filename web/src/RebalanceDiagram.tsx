@@ -223,7 +223,7 @@ function ExposureBanner({ width, y, result }: { width: number; y: number; result
 function DiagramShell({
   width,
   height,
-  zoom,
+  zoomPercent,
   svgRef,
   ariaLabel,
   title,
@@ -235,7 +235,7 @@ function DiagramShell({
 }: {
   width: number;
   height: number;
-  zoom: number;
+  zoomPercent: number;
   svgRef: React.RefObject<SVGSVGElement | null>;
   ariaLabel: string;
   title: string;
@@ -253,7 +253,7 @@ function DiagramShell({
       height={height}
       viewBox={`0 0 ${width} ${height}`}
       xmlns="http://www.w3.org/2000/svg"
-      style={{ fontFamily: SVG_FONT_FAMILY, width: `${Math.round(width * zoom)}px` }}
+      style={{ fontFamily: SVG_FONT_FAMILY, width: `${zoomPercent}%` }}
       role="img"
       aria-label={ariaLabel}
     >
@@ -330,12 +330,12 @@ function FlowCard({ item, x, cardW, side }: { item: PositionedNode; x: number; c
 function SankeySvg({
   planName,
   result,
-  zoom,
+  zoomPercent,
   svgRef,
 }: {
   planName: string;
   result: RebalancePlanResult;
-  zoom: number;
+  zoomPercent: number;
   svgRef: React.RefObject<SVGSVGElement | null>;
 }) {
   const width = 960;
@@ -387,7 +387,7 @@ function SankeySvg({
     <DiagramShell
       width={width}
       height={height}
-      zoom={zoom}
+      zoomPercent={zoomPercent}
       svgRef={svgRef}
       ariaLabel={`调仓资金流向计划图：${planName}`}
       title={`${truncateText(planName || "调仓计划图", 30)} · 资金流向与摊薄单价`}
@@ -431,12 +431,12 @@ function SankeySvg({
 function TimelineSvg({
   planName,
   result,
-  zoom,
+  zoomPercent,
   svgRef,
 }: {
   planName: string;
   result: RebalancePlanResult;
-  zoom: number;
+  zoomPercent: number;
   svgRef: React.RefObject<SVGSVGElement | null>;
 }) {
   const validSteps: RebalanceStepResult[] = result.steps.filter((s) => s.error === null);
@@ -453,7 +453,7 @@ function TimelineSvg({
     <DiagramShell
       width={width}
       height={height}
-      zoom={zoom}
+      zoomPercent={zoomPercent}
       svgRef={svgRef}
       ariaLabel={`分步调仓执行流程图：${planName}`}
       title={`${truncateText(planName || "调仓计划", 38)} · 分步执行顺序图`}
@@ -525,13 +525,20 @@ function downloadHref(href: string, filename: string): void {
   link.click();
 }
 
-export function RebalanceDiagram({ planName, result }: { planName: string; result: RebalancePlanResult }) {
+export function RebalanceDiagram({
+  planName,
+  result,
+  aside,
+}: {
+  planName: string;
+  result: RebalancePlanResult;
+  aside?: ReactNode;
+}) {
   const [diagramMode, setDiagramMode] = useState<DiagramMode>("sankey");
   const [zoomPercent, setZoomPercent] = useState<number>(100);
   const [feedback, setFeedback] = useState<string | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
-  const zoom = zoomPercent / 100;
   const hasFlow = result.validStepCount > 0 && result.totalFlowVolume > ZERO;
   const safeFileBase = (planName.trim() || "rebalance-plan").replace(/[^\w\u4e00-\u9fa5-]+/g, "_");
   const adjustZoom = (delta: number) => setZoomPercent((prev) => Math.max(60, Math.min(160, prev + delta)));
@@ -638,19 +645,22 @@ export function RebalanceDiagram({ planName, result }: { planName: string; resul
         </div>
       </div>
 
-      {!hasFlow ? (
-        <div className="rebal-empty-diagram">
-          <p>在上方添加至少一条有效的卖出或买入步骤，这里会自动生成可导出的调仓计划图。</p>
-        </div>
-      ) : (
-        <div className="rebal-svg-wrap">
-          {diagramMode === "sankey" ? (
-            <SankeySvg planName={planName} result={result} zoom={zoom} svgRef={svgRef} />
-          ) : (
-            <TimelineSvg planName={planName} result={result} zoom={zoom} svgRef={svgRef} />
-          )}
-        </div>
-      )}
+      <div className={aside ? "rebal-diagram-body has-aside" : "rebal-diagram-body"}>
+        {!hasFlow ? (
+          <div className="rebal-empty-diagram">
+            <p>在上方添加至少一条有效的卖出或买入步骤，这里会自动生成可导出的调仓计划图。</p>
+          </div>
+        ) : (
+          <div className="rebal-svg-wrap">
+            {diagramMode === "sankey" ? (
+              <SankeySvg planName={planName} result={result} zoomPercent={zoomPercent} svgRef={svgRef} />
+            ) : (
+              <TimelineSvg planName={planName} result={result} zoomPercent={zoomPercent} svgRef={svgRef} />
+            )}
+          </div>
+        )}
+        {aside}
+      </div>
     </section>
   );
 }
