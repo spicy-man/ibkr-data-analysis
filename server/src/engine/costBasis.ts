@@ -14,6 +14,7 @@ import {
   ZERO,
   type ScaledDecimal,
 } from "../money.ts";
+import { computeZeroCost, toZeroCostTarget } from "./zeroCost.ts";
 
 export const DIVIDEND_CASH_TYPES = new Set(["Dividends", "Payment In Lieu Of Dividends"]);
 export const WITHHOLDING_TAX_TYPES = new Set(["Withholding Tax"]);
@@ -187,6 +188,14 @@ export function computePortfolioCostBasis(
 
     const netDilutionOffset = stkRealized + optRealized + divTotal + taxTotal + feeTotal;
     const dilutedTotalCost = bookCostTotal - netDilutionOffset;
+    const zeroCostTarget = toZeroCostTarget(
+      computeZeroCost({
+        quantity: openQty,
+        dilutedTotalCost,
+        price: latestMarkPrice !== null && latestMarkPrice !== "" ? parseDecimal(latestMarkPrice) : null,
+        unit: "centi",
+      }),
+    );
 
     const row: MergedPositionRow = {
       underlyingConid: uid,
@@ -208,6 +217,7 @@ export function computePortfolioCostBasis(
       netDilutionOffset: formatDecimal(netDilutionOffset),
       dilutedTotalCost: formatDecimal(dilutedTotalCost),
       dilutedUnitCost: absQty > ZERO ? formatDecimal(divDecimal(dilutedTotalCost, absQty)) : null,
+      zeroCostTarget,
       openOptions: optList,
       tradeCount: tradeCounts.get(uid) ?? 0,
       cashEventCount: cashCounts.get(uid) ?? 0,
