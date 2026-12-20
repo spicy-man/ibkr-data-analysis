@@ -170,3 +170,116 @@ test("daily calendar rolls up descending and symbol ledger filters by underlying
   const ledger = buildSymbolLedger("4815747", report.trades, report.cashTransactions, "2025-02-01");
   assert.deepEqual(ledger.map((e) => e.eventId), ["100003", "200002", "200001", "100002"]);
 });
+
+test("占净清算占比：仅信任真实 EquitySummary，支持多户合并与杠杆 >100%，缺子户或非正 NAV 返回 null", () => {
+  const navFixture = path.join(__dirname, "fixtures", "sample_nav_u1_u2.xml");
+  const multiReport = parseFlexXmlFile(navFixture);
+
+  // 1. 单户（U1）：有 EquitySummary(50000) => 13000 / 50000 * 100 = 26%
+  const u1Positions = multiReport.positions.filter((p) => p.accountId === "U0000001");
+  const singleSummary = computePortfolioCostBasis(
+    u1Positions,
+    [],
+    [],
+    null,
+    multiReport.equitySummaries,
+  );
+  assert.equal(singleSummary.openPositions[0]?.navWeightPercent, "26");
+  assert.equal(singleSummary.totalNav, "50000");
+  assert.equal(singleSummary.totalNavWeightPercent, "26");
+
+  // 2. 多户合并：U1 有 EquitySummary(50000)，U2 无 EquitySummary（仅有 percentOfNAV）=> 不反推假 NAV，返回 null
+  const partialMissingSummary = computePortfolioCostBasis(
+    multiReport.positions,
+    multiReport.trades,
+    multiReport.cashTransactions,
+    null,
+    multiReport.equitySummaries,
+  );
+  assert.equal(partialMissingSummary.openPositions[0]?.navWeightPercent, null);
+  assert.equal(partialMissingSummary.totalNav, null);
+  assert.equal(partialMissingSummary.totalNavWeightPercent, null);
+
+  // 3. 多户合并（含杠杆）：U1 NAV=15000, U2 NAV=15000 => TotalNAV=30000
+  //    合并 NVDA marketValue = 13000 + 6500 = 19500 => 65%
+  //    SMH marketValue = 20000 => 66.66666667%
+  //    合计仓位市值 = 39500 => totalNavWeightPercent = 131.66666667%（体现杠杆 >100%）
+  const leveragedSummary = computePortfolioCostBasis(
+    multiReport.positions,
+    multiReport.trades,
+    multiReport.cashTransactions,
+    null,
+    [
+      { reportDate: "2025-03-31", accountId: "U0000001", currency: "USD", total: "15000" },
+      { reportDate: "2025-03-31", accountId: "U0000002", currency: "USD", total: "15000" },
+    ],
+  );
+  assert.equal(leveragedSummary.openPositions.find((p) => p.underlyingSymbol === "NVDA")?.navWeightPercent, "65");
+  assert.equal(leveragedSummary.totalNav, "30000");
+  assert.equal(leveragedSummary.totalNavWeightPercent, "131.66666667");
+
+  // 4. 缺字段（样本 XML 无 EquitySummary）=> null
+  const missingReport = parseFlexXmlFile(FIXTURE_XML);
+  const missingSummary = computePortfolioCostBasis(
+    missingReport.positions,
+    missingReport.trades,
+    missingReport.cashTransactions,
+    "2025-01-01",
+    missingReport.equitySummaries,
+  );
+  assert.equal(missingSummary.openPositions[0]?.navWeightPercent, null);
+  assert.equal(missingSummary.closedOrOptionOnly[0]?.navWeightPercent, null);
+  assert.equal(missingSummary.totalNav, null);
+  assert.equal(missingSummary.totalNavWeightPercent, null);
+
+  // 5. TotalNAV <= 0 => null
+  const zeroNavSummary = computePortfolioCostBasis(
+    u1Positions,
+    [],
+    [],
+    null,
+    [{ reportDate: "2025-03-31", accountId: "U0000001", currency: "USD", total: "0" }],
+  );
+  assert.equal(zeroNavSummary.openPositions[0]?.navWeightPercent, null);
+  assert.equal(zeroNavSummary.totalNav, null);
+
+  const negativeNavSummary = computePortfolioCostBasis(
+    u1Positions,
+    [],
+    [],
+    null,
+    [{ reportDate: "2025-03-31", accountId: "U0000001", currency: "USD", total: "-1000" }],
+  );
+  assert.equal(negativeNavSummary.openPositions[0]?.navWeightPercent, null);
+
+  // 6. 纯现金子账户（仅出现在 equitySummaries，无持仓）也计入合并 TotalNAV
+  //    U1 NAV=50000 + U2 现金 NAV=50000 = 100000 => NVDA(13000) 占比 13%
+  const cashOnlySubSummary = computePortfolioCostBasis(
+    u1Positions,
+    [],
+    [],
+    null,
+    [
+      { reportDate: "2025-03-31", accountId: "U0000001", currency: "USD", total: "50000" },
+      { reportDate: "2025-03-31", accountId: "U0000002", currency: "USD", total: "50000" },
+    ],
+  );
+  assert.equal(cashOnlySubSummary.openPositions[0]?.navWeightPercent, "13");
+  assert.equal(cashOnlySubSummary.totalNav, "100000");
+  assert.equal(cashOnlySubSummary.totalNavWeightPercent, "13");
+
+  // 7. 空头持仓（quantity < 0, marketValue < 0）配合真实 EquitySummary => 负占比
+  const shortSummary = computePortfolioCostBasis(
+    u1Positions.map((p) => ({
+      ...p,
+      quantity: "-100",
+      costBasisMoney: "-12000",
+      marketValue: "-13000",
+    })),
+    [],
+    [],
+    null,
+    [{ reportDate: "2025-03-31", accountId: "U0000001", currency: "USD", total: "50000" }],
+  );
+  assert.equal(shortSummary.openPositions[0]?.navWeightPercent, "-26");
+});

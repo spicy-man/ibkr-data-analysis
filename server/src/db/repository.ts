@@ -5,6 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import type {
   AssetCategory,
   CashTransactionRecord,
+  EquitySummarySnapshot,
+  EquitySyncSummary,
   ImportCalendarDay,
   ImportChangedRecord,
   ImportPositionDiffItem,
@@ -17,7 +19,7 @@ import type {
   PositionSnapshot,
   TradeRecord,
 } from "../../../shared/src/types.ts";
-import { parseFlexXml } from "../parser/flexXml.ts";
+import { parseFlexEquityXml, parseFlexXml } from "../parser/flexXml.ts";
 
 const SCHEMA_SQL = `
 PRAGMA foreign_keys = ON;
@@ -54,12 +56,22 @@ CREATE TABLE IF NOT EXISTS position_snapshots (
   expiry TEXT,
   multiplier TEXT NOT NULL,
   currency TEXT NOT NULL,
+  percent_of_nav TEXT,
   import_id INTEGER NOT NULL REFERENCES raw_xml_imports(import_id),
   PRIMARY KEY (snapshot_date, account_id, conid)
 );
 
 CREATE INDEX IF NOT EXISTS idx_positions_underlying
   ON position_snapshots (underlying_conid, snapshot_date);
+
+CREATE TABLE IF NOT EXISTS equity_summary_snapshots (
+  report_date TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  total TEXT NOT NULL,
+  import_id INTEGER REFERENCES raw_xml_imports(import_id),
+  PRIMARY KEY (report_date, account_id)
+);
 
 CREATE TABLE IF NOT EXISTS trades (
   trade_id TEXT PRIMARY KEY,
@@ -142,6 +154,93 @@ export class SQLiteRepository implements AnalysisRepository {
     }
     this.#db = new DatabaseSync(dbPath);
     this.#db.exec(SCHEMA_SQL);
+    this.#migrateSchema();
+  }
+
+  #migrateSchema(): void {
+    const columns = this.#db.prepare("PRAGMA table_info(position_snapshots)").all() as RawRow[];
+    if (!columns.some((col) => col.name === "percent_of_nav")) {
+      this.#db.exec("ALTER TABLE position_snapshots ADD COLUMN percent_of_nav TEXT");
+    }
+    const eqCols = this.#db.prepare("PRAGMA table_info(equity_summary_snapshots)").all() as RawRow[];
+    const eqImportCol = eqCols.find((col) => col.name === "import_id");
+    if (eqImportCol && Number(eqImportCol.notnull) === 1) {
+      this.#db.exec("BEGIN");
+      try {
+        this.#db.exec(`
+          CREATE TABLE equity_summary_snapshots_new (
+            report_date TEXT NOT NULL,
+            account_id TEXT NOT NULL,
+            currency TEXT NOT NULL,
+            total TEXT NOT NULL,
+            import_id INTEGER REFERENCES raw_xml_imports(import_id),
+            PRIMARY KEY (report_date, account_id)
+          );
+          INSERT INTO equity_summary_snapshots_new (report_date, account_id, currency, total, import_id)
+            SELECT report_date, account_id, currency, total, import_id FROM equity_summary_snapshots;
+          DROP TABLE equity_summary_snapshots;
+          ALTER TABLE equity_summary_snapshots_new RENAME TO equity_summary_snapshots;
+        `);
+        this.#db.exec("COMMIT");
+      } catch (err) {
+        this.#db.exec("ROLLBACK");
+        throw err;
+      }
+    }
+    this.#backfillNavFromArchives();
+  }
+
+  #backfillNavFromArchives(): void {
+    const BACKFILL_KEY = "migration_nav_backfill_v1";
+    if (this.getSetting(BACKFILL_KEY) === "1") return;
+    const imports = this.listImports().reverse();
+    if (imports.length === 0) {
+      this.setSetting(BACKFILL_KEY, "1");
+      return;
+    }
+    if (!this.#archiveDir) return;
+
+    this.#db.exec("BEGIN");
+    try {
+      const updatePosNav = this.#db.prepare(
+        `UPDATE position_snapshots
+         SET percent_of_nav = ?
+         WHERE snapshot_date = ? AND account_id = ? AND conid = ? AND import_id = ?`,
+      );
+      const upsertEquity = this.#db.prepare(
+        `INSERT INTO equity_summary_snapshots (
+          report_date, account_id, currency, total, import_id
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(report_date, account_id) DO UPDATE SET
+          currency = excluded.currency,
+          total = excluded.total,
+          import_id = excluded.import_id`,
+      );
+
+      for (const item of imports) {
+        if (!item.filePath) continue;
+        let report: ParsedFlexReport;
+        try {
+          report = this.#readArchive(item);
+        } catch {
+          continue;
+        }
+        for (const p of report.positions) {
+          if (p.percentOfNAV !== null && p.percentOfNAV !== undefined) {
+            updatePosNav.run(p.percentOfNAV, p.snapshotDate, p.accountId, p.conid, item.importId);
+          }
+        }
+        for (const e of report.equitySummaries) {
+          upsertEquity.run(e.reportDate, e.accountId, e.currency, e.total, item.importId);
+        }
+      }
+
+      this.setSetting(BACKFILL_KEY, "1");
+      this.#db.exec("COMMIT");
+    } catch (err) {
+      this.#db.exec("ROLLBACK");
+      throw err;
+    }
   }
 
   // Named databases namespace broker IDs by subaccount. Legacy databases keep raw IDs.
@@ -371,14 +470,52 @@ export class SQLiteRepository implements AnalysisRepository {
     }
   }
 
+  importEquityXml(xmlInput: string | Uint8Array): EquitySyncSummary {
+    const buffer =
+      typeof xmlInput === "string"
+        ? Buffer.from(xmlInput, "utf8")
+        : Buffer.from(xmlInput.buffer, xmlInput.byteOffset, xmlInput.byteLength);
+    const report = parseFlexEquityXml(buffer, this.#accounts);
+
+    this.#db.exec("BEGIN");
+    try {
+      const upsertEquity = this.#db.prepare(
+        `INSERT INTO equity_summary_snapshots (
+          report_date, account_id, currency, total, import_id
+        ) VALUES (?, ?, ?, ?, NULL)
+        ON CONFLICT(report_date, account_id) DO UPDATE SET
+          currency = excluded.currency,
+          total = excluded.total,
+          import_id = NULL`,
+      );
+      let latestReportDate: string | null = null;
+      for (const e of report.equitySummaries) {
+        upsertEquity.run(e.reportDate, e.accountId, e.currency, e.total);
+        if (!latestReportDate || e.reportDate > latestReportDate) {
+          latestReportDate = e.reportDate;
+        }
+      }
+      this.#db.exec("COMMIT");
+      return {
+        accountIds: report.accountIds,
+        snapshotsUpserted: report.equitySummaries.length,
+        latestReportDate,
+        warnings: report.warnings,
+      };
+    } catch (err) {
+      this.#db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
   #applyReport(report: ParsedFlexReport, importId: number, overwrite: boolean | null) {
       const upsertPos = this.#db.prepare(
         `INSERT INTO position_snapshots (
           snapshot_date, account_id, asset_category, conid, underlying_conid,
           symbol, underlying_symbol, quantity, cost_basis_money, cost_basis_price,
           mark_price, market_value, fifo_pnl_unrealized, put_call, strike, expiry,
-          multiplier, currency, import_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          multiplier, currency, percent_of_nav, import_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(snapshot_date, account_id, conid) DO UPDATE SET
           asset_category = excluded.asset_category,
           underlying_conid = excluded.underlying_conid,
@@ -395,6 +532,7 @@ export class SQLiteRepository implements AnalysisRepository {
           expiry = excluded.expiry,
           multiplier = excluded.multiplier,
           currency = excluded.currency,
+          percent_of_nav = excluded.percent_of_nav,
           import_id = excluded.import_id`,
       );
 
@@ -419,9 +557,23 @@ export class SQLiteRepository implements AnalysisRepository {
           p.expiry,
           p.multiplier,
           p.currency,
+          p.percentOfNAV ?? null,
           importId,
         );
         positionsUpserted += 1;
+      }
+
+      const upsertEquity = this.#db.prepare(
+        `INSERT INTO equity_summary_snapshots (
+          report_date, account_id, currency, total, import_id
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(report_date, account_id) DO UPDATE SET
+          currency = excluded.currency,
+          total = excluded.total,
+          import_id = excluded.import_id`,
+      );
+      for (const e of report.equitySummaries) {
+        upsertEquity.run(e.reportDate, e.accountId, e.currency, e.total, importId);
       }
 
       const insertTrade = this.#db.prepare(
@@ -579,6 +731,9 @@ export class SQLiteRepository implements AnalysisRepository {
       const positions = new Set(this.#db.prepare(
         "DELETE FROM position_snapshots WHERE import_id = ? RETURNING snapshot_date, account_id, conid",
       ).all(importId).map(r => JSON.stringify([r.snapshot_date, r.account_id, r.conid])));
+      const equitySummaries = new Set(this.#db.prepare(
+        "DELETE FROM equity_summary_snapshots WHERE import_id = ? RETURNING report_date, account_id",
+      ).all(importId).map(r => JSON.stringify([r.report_date, r.account_id])));
       const trades = new Set(removed.trades.map(t => this.#key(t.accountId, t.tradeId)));
       const cash = new Set(removed.cashTransactions.map(t => this.#key(t.accountId, t.transactionId)));
       const removeTrade = this.#db.prepare("DELETE FROM trades WHERE trade_id = ? RETURNING import_id");
@@ -593,7 +748,7 @@ export class SQLiteRepository implements AnalysisRepository {
       }
 
       for (const item of imports.reverse()) {
-        if (item.importId === importId || !(positions.size || trades.size || cash.size)) continue;
+        if (item.importId === importId || !(positions.size || equitySummaries.size || trades.size || cash.size)) continue;
         const report = this.#readArchive(item);
         for (const t of report.trades) retainedTrades.delete(this.#key(t.accountId, t.tradeId));
         for (const t of report.cashTransactions) retainedCash.delete(this.#key(t.accountId, t.transactionId));
@@ -601,6 +756,7 @@ export class SQLiteRepository implements AnalysisRepository {
         this.#applyReport({
           ...report,
           positions: report.positions.filter(p => positions.has(JSON.stringify([p.snapshotDate, p.accountId, p.conid]))),
+          equitySummaries: report.equitySummaries.filter(e => equitySummaries.has(JSON.stringify([e.reportDate, e.accountId]))),
           trades: report.trades.filter(t => trades.has(this.#key(t.accountId, t.tradeId))),
           cashTransactions: report.cashTransactions.filter(t => cash.has(this.#key(t.accountId, t.transactionId))),
         }, item.importId, saved === "1" ? true : saved === "0" ? false : null);
@@ -621,6 +777,7 @@ export class SQLiteRepository implements AnalysisRepository {
     try {
       const snapshot = {
         positions: includePositions ? this.getLatestPositions() : [],
+        equitySummaries: includePositions ? this.getLatestEquitySummaries() : [],
         trades: this.listTrades(sinceDate),
         cash: this.listCashTransactions(sinceDate),
       };
@@ -667,6 +824,31 @@ export class SQLiteRepository implements AnalysisRepository {
       strike: row.strike === null ? null : String(row.strike),
       expiry: row.expiry === null ? null : String(row.expiry),
       multiplier: String(row.multiplier),
+      percentOfNAV: row.percent_of_nav === null || row.percent_of_nav === undefined ? null : String(row.percent_of_nav),
+    }));
+  }
+
+  getLatestEquitySummaries(): EquitySummarySnapshot[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT e.*
+         FROM equity_summary_snapshots e
+         INNER JOIN (
+           SELECT account_id, MAX(report_date) AS max_date
+           FROM equity_summary_snapshots
+           GROUP BY account_id
+         ) latest
+           ON e.account_id = latest.account_id
+          AND e.report_date = latest.max_date
+         ORDER BY e.account_id`,
+      )
+      .all() as RawRow[];
+
+    return rows.map((row) => ({
+      reportDate: String(row.report_date),
+      accountId: String(row.account_id),
+      currency: String(row.currency),
+      total: String(row.total),
     }));
   }
 

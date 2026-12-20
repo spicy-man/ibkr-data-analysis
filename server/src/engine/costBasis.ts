@@ -1,5 +1,6 @@
 import type {
   CashTransactionRecord,
+  EquitySummarySnapshot,
   MergedPositionRow,
   PortfolioSummary,
   PositionDirection,
@@ -32,12 +33,44 @@ function addToMap(map: Map<string, ScaledDecimal>, key: string, delta: ScaledDec
   map.set(key, (map.get(key) ?? ZERO) + delta);
 }
 
+function computeTotalNav(
+  positions: readonly PositionSnapshot[],
+  equitySummaries: readonly EquitySummarySnapshot[],
+): ScaledDecimal | null {
+  const positionAccounts = new Set<string>();
+  for (const pos of positions) {
+    positionAccounts.add(pos.accountId);
+  }
+
+  const latestEqByAccount = new Map<string, EquitySummarySnapshot>();
+  for (const eq of equitySummaries) {
+    const existing = latestEqByAccount.get(eq.accountId);
+    if (!existing || eq.reportDate >= existing.reportDate) {
+      latestEqByAccount.set(eq.accountId, eq);
+    }
+  }
+
+  const accountIds = new Set<string>([...positionAccounts, ...latestEqByAccount.keys()]);
+  if (accountIds.size === 0) return null;
+
+  let totalNav = ZERO;
+  for (const accountId of accountIds) {
+    const eqEntry = latestEqByAccount.get(accountId);
+    if (!eqEntry) return null;
+    totalNav += parseDecimal(eqEntry.total);
+  }
+
+  return totalNav > ZERO ? totalNav : null;
+}
+
 export function computePortfolioCostBasis(
   positions: readonly PositionSnapshot[],
   trades: readonly TradeRecord[],
   cashTransactions: readonly CashTransactionRecord[],
   cutoffDate: string | null = null,
+  equitySummaries: readonly EquitySummarySnapshot[] = [],
 ): PortfolioSummary {
+  const totalNav = computeTotalNav(positions, equitySummaries);
   const stockPositions = new Map<string, PositionSnapshot[]>();
   const optionPositions = new Map<string, PositionSnapshot[]>();
   const symbolByUid = new Map<string, string>();
@@ -207,6 +240,10 @@ export function computePortfolioCostBasis(
       bookUnitCost: absQty > ZERO ? formatDecimal(divDecimal(bookCostTotal, absQty)) : null,
       markPrice: latestMarkPrice,
       marketValue: formatDecimal(marketValue),
+      navWeightPercent:
+        absQty > ZERO && totalNav !== null
+          ? formatDecimal(divDecimal(marketValue * 100n, totalNav))
+          : null,
       unrealizedPnl: formatDecimal(unrealizedPnl),
       stockRealizedPnl: formatDecimal(stkRealized),
       optionRealizedPnl: formatDecimal(optRealized),
@@ -262,6 +299,7 @@ export function computePortfolioCostBasis(
   closedItems.sort((a, b) => (a.absOffset > b.absOffset ? -1 : a.absOffset < b.absOffset ? 1 : 0));
 
   const allItems = [...openItems, ...closedItems];
+  const totalMarketValue = openItems.reduce((acc, i) => acc + i.marketValue, ZERO);
 
   return {
     cutoffDate,
@@ -269,7 +307,10 @@ export function computePortfolioCostBasis(
     openPositions: openItems.map((i) => i.row),
     closedOrOptionOnly: closedItems.map((i) => i.row),
     totalBookCost: formatDecimal(openItems.reduce((acc, i) => acc + i.bookCost, ZERO)),
-    totalMarketValue: formatDecimal(openItems.reduce((acc, i) => acc + i.marketValue, ZERO)),
+    totalMarketValue: formatDecimal(totalMarketValue),
+    totalNav: totalNav !== null ? formatDecimal(totalNav) : null,
+    totalNavWeightPercent:
+      totalNav !== null ? formatDecimal(divDecimal(totalMarketValue * 100n, totalNav)) : null,
     totalUnrealizedPnl: formatDecimal(openItems.reduce((acc, i) => acc + i.unrealized, ZERO)),
     totalStockRealizedPnl: formatDecimal(
       allItems.reduce((acc, i) => acc + i.stockRealized, ZERO),

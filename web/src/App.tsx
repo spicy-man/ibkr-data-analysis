@@ -3,17 +3,17 @@ import { DilutionWorkspace } from "./DilutionPanel";
 import { useState, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { MergedPositionRow } from "../../shared/src/types";
 import { ImportPreviewModal } from "./ImportPreviewModal";
-import { formatMoney, formatQty, formatSignedMoney, pnlClassName } from "./format";
+import { formatMoney, formatPercent, formatQty, formatSignedMoney, pnlClassName } from "./format";
 import { dashboardStore, type ActiveTab, type SimMode } from "./store";
 
 type ColumnId =
-  | "symbol" | "accounts" | "qty" | "bookCost" | "bookUnit" | "mark" | "marketValue"
-  | "stockPnl" | "optionPnl" | "netDividend" | "dilutionOffset" | "dilutedUnit" | "zeroCost" | "unrealized";
+  | "symbol" | "direction" | "dilutedUnit" | "bookUnit" | "mark" | "qty" | "navWeight"
+  | "bookCost" | "marketValue" | "stockPnl" | "optionPnl" | "netDividend" | "dilutionOffset"
+  | "unrealized" | "zeroCost" | "accounts";
 
 interface ColumnDef {
   id: ColumnId;
   label: string;
-  left?: boolean;
   cell: (row: MergedPositionRow, openSim: (conid: string, mode?: SimMode) => void) => { className?: string; node: ReactNode };
 }
 
@@ -21,30 +21,28 @@ const netDividendOf = (row: MergedPositionRow) => String(Number(row.dividends) +
 
 const COLUMNS: readonly ColumnDef[] = [
   {
-    id: "symbol", label: "标的 / 方向", left: true,
+    id: "symbol", label: "标的",
     cell: row => ({
       className: "symbol-cell",
       node: (
         <>
           {row.underlyingSymbol}
-          <span className={row.direction === "LONG" ? "badge badge-long" : row.direction === "SHORT" ? "badge badge-short" : "badge"}>
-            {row.direction}
-          </span>
           {row.openOptions.length > 0 && <span className="badge badge-opt">{row.openOptions.length} 期权腿</span>}
         </>
       ),
     }),
   },
-  { id: "accounts", label: "账号", left: true, cell: row => ({ className: "muted", node: row.accounts.join(" + ") }) },
-  { id: "qty", label: "合并股数", cell: row => ({ node: formatQty(row.openQty) }) },
-  { id: "bookCost", label: "IBKR 账面成本", cell: row => ({ node: formatMoney(row.bookCostTotal) }) },
-  { id: "bookUnit", label: "账面单价", cell: row => ({ node: formatMoney(row.bookUnitCost) }) },
-  { id: "mark", label: "现价", cell: row => ({ node: formatMoney(row.markPrice) }) },
-  { id: "marketValue", label: "市值", cell: row => ({ node: formatMoney(row.marketValue) }) },
-  { id: "stockPnl", label: "正股已实现", cell: row => ({ className: pnlClassName(row.stockRealizedPnl), node: formatSignedMoney(row.stockRealizedPnl) }) },
-  { id: "optionPnl", label: "期权已实现", cell: row => ({ className: pnlClassName(row.optionRealizedPnl), node: formatSignedMoney(row.optionRealizedPnl) }) },
-  { id: "netDividend", label: "净股息(含扣税)", cell: row => ({ className: pnlClassName(netDividendOf(row)), node: formatSignedMoney(netDividendOf(row)) }) },
-  { id: "dilutionOffset", label: "净摊薄总额", cell: row => ({ className: pnlClassName(row.netDilutionOffset), node: formatSignedMoney(row.netDilutionOffset) }) },
+  {
+    id: "direction", label: "方向",
+    cell: row => ({
+      className: "direction-cell",
+      node: (
+        <span className={row.direction === "LONG" ? "badge badge-long" : row.direction === "SHORT" ? "badge badge-short" : "badge"}>
+          {row.direction}
+        </span>
+      ),
+    }),
+  },
   {
     id: "dilutedUnit", label: "真实摊薄单价",
     cell: (row, openSim) => ({
@@ -63,6 +61,23 @@ const COLUMNS: readonly ColumnDef[] = [
       ),
     }),
   },
+  { id: "bookUnit", label: "账面单价", cell: row => ({ node: formatMoney(row.bookUnitCost) }) },
+  { id: "mark", label: "现价", cell: row => ({ node: formatMoney(row.markPrice) }) },
+  { id: "qty", label: "合并股数", cell: row => ({ node: formatQty(row.openQty) }) },
+  {
+    id: "navWeight", label: "占净清算",
+    cell: row => ({
+      className: row.navWeightPercent === null ? "muted" : undefined,
+      node: formatPercent(row.navWeightPercent),
+    }),
+  },
+  { id: "bookCost", label: "IBKR 账面成本", cell: row => ({ node: formatMoney(row.bookCostTotal) }) },
+  { id: "marketValue", label: "市值", cell: row => ({ node: formatMoney(row.marketValue) }) },
+  { id: "stockPnl", label: "正股已实现", cell: row => ({ className: pnlClassName(row.stockRealizedPnl), node: formatSignedMoney(row.stockRealizedPnl) }) },
+  { id: "optionPnl", label: "期权已实现", cell: row => ({ className: pnlClassName(row.optionRealizedPnl), node: formatSignedMoney(row.optionRealizedPnl) }) },
+  { id: "netDividend", label: "净股息(含扣税)", cell: row => ({ className: pnlClassName(netDividendOf(row)), node: formatSignedMoney(netDividendOf(row)) }) },
+  { id: "dilutionOffset", label: "净摊薄总额", cell: row => ({ className: pnlClassName(row.netDilutionOffset), node: formatSignedMoney(row.netDilutionOffset) }) },
+  { id: "unrealized", label: "未实现盈亏", cell: row => ({ className: pnlClassName(row.unrealizedPnl), node: formatSignedMoney(row.unrealizedPnl) }) },
   {
     id: "zeroCost", label: "零成本保留",
     cell: (row, openSim) => {
@@ -119,7 +134,7 @@ const COLUMNS: readonly ColumnDef[] = [
       return { className: "muted", node: "--" };
     },
   },
-  { id: "unrealized", label: "未实现盈亏", cell: row => ({ className: pnlClassName(row.unrealizedPnl), node: formatSignedMoney(row.unrealizedPnl) }) },
+  { id: "accounts", label: "账号", cell: row => ({ className: "muted wrap-cell", node: row.accounts.join(" + ") }) },
 ];
 
 const DEFAULT_ORDER: readonly ColumnId[] = COLUMNS.map(column => column.id);
@@ -129,9 +144,22 @@ function loadOrder(): ColumnId[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(ORDER_KEY) ?? "null");
     if (Array.isArray(saved)) {
-      const known = saved.filter((id): id is ColumnId => DEFAULT_ORDER.includes(id));
-      const missing = DEFAULT_ORDER.filter(id => !known.includes(id));
-      return [...new Set(known), ...missing];
+      const result: ColumnId[] = [];
+      for (const id of saved) {
+        if (typeof id === "string" && DEFAULT_ORDER.includes(id as ColumnId) && !result.includes(id as ColumnId)) {
+          result.push(id as ColumnId);
+        }
+      }
+      for (let i = 0; i < DEFAULT_ORDER.length; i++) {
+        const id = DEFAULT_ORDER[i]!;
+        if (result.includes(id)) continue;
+        const prev = i > 0 ? DEFAULT_ORDER[i - 1]! : null;
+        const prevIndex = prev ? result.indexOf(prev) : -1;
+        if (prevIndex >= 0) result.splice(prevIndex + 1, 0, id);
+        else if (i === 0) result.unshift(id);
+        else result.push(id);
+      }
+      return result;
     }
   } catch { /* 偏好损坏时回退默认顺序 */ }
   return [...DEFAULT_ORDER];
@@ -172,7 +200,7 @@ function PositionTable({
   const columns = order.map(id => COLUMNS.find(column => column.id === id)!);
   const customized = order.some((id, index) => id !== DEFAULT_ORDER[index]);
   return (
-    <div className="table-wrap">
+    <div className="table-wrap" tabIndex={0} role="region" aria-label="持仓数据表">
       <div className="table-tools">
         <span className="muted">拖动表头或点 ‹ › 调整列顺序</span>
         {customized && <button className="btn" onClick={() => commit([...DEFAULT_ORDER])}>恢复默认列序</button>}
@@ -183,7 +211,8 @@ function PositionTable({
             {columns.map(column => (
               <th
                 key={column.id}
-                className={`${column.left ? "left " : ""}draggable-th${dragging === column.id ? " dragging" : ""}`}
+                scope="col"
+                className={`draggable-th${dragging === column.id ? " dragging" : ""}`}
                 draggable
                 onDragStart={() => setDragging(column.id)}
                 onDragEnd={() => setDragging(null)}
@@ -208,7 +237,7 @@ function PositionTable({
               onClick={() => onSelect(row.underlyingConid, row.underlyingSymbol)}>
               {columns.map(column => {
                 const { className, node } = column.cell(row, onSimulate);
-                return <td key={column.id} className={[column.left ? "left" : "", className ?? ""].join(" ").trim()}>{node}</td>;
+                return <td key={column.id} className={className}>{node}</td>;
               })}
             </tr>
           ))}
@@ -237,6 +266,10 @@ export function App({ ledgers, selected, selectLedger }: {
     state.flexCooldownUntil && Date.parse(state.flexCooldownUntil) > Date.now()
       ? new Date(state.flexCooldownUntil).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
       : null;
+  const navCoolingUntil =
+    state.navCooldownUntil && Date.parse(state.navCooldownUntil) > Date.now()
+      ? new Date(state.navCooldownUntil).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
+      : null;
 
   const [showSettings, setShowSettings] = useState(false);
   const longPositions = (portfolio?.openPositions ?? []).filter(row => row.direction === "LONG");
@@ -259,7 +292,7 @@ export function App({ ledgers, selected, selectLedger }: {
         </div>
         {selected && (
           <select className="ledger-select" aria-label="当前账本" value={selected.ledgerId}
-            disabled={!!state.savingPurpose || state.syncing || state.importing || state.confirming || state.deleting || state.loading}
+            disabled={!!state.savingPurpose || state.syncing || state.syncingEquity || state.importing || state.confirming || state.deleting || state.loading}
             onChange={event => selectLedger(event.target.value)}>
             {ledgers.map(item => <option key={item.ledgerId} value={item.ledgerId}>{item.name}</option>)}
           </select>
@@ -267,8 +300,8 @@ export function App({ ledgers, selected, selectLedger }: {
         <nav className="side-nav" aria-label="主导航">
           {tabs.map(tab => (
             <button key={tab.id}
-              className={!showSettings && state.activeTab === tab.id ? "nav-item active" : "nav-item"}
-              onClick={() => { setShowSettings(false); dashboardStore.setTab(tab.id); }}>
+              className={state.activeTab === tab.id ? "nav-item active" : "nav-item"}
+              onClick={() => dashboardStore.setTab(tab.id)}>
               <NavIcon d={tab.icon} />
               <span>{tab.label}</span>
               <em>{tab.count}</em>
@@ -285,7 +318,7 @@ export function App({ ledgers, selected, selectLedger }: {
       <main className="app-main">
         <header className="page-header">
           <div>
-            <h1>{showSettings ? "Flex 凭证与设置" : "持仓与真实摊薄成本"}</h1>
+            <h1>持仓与真实摊薄成本</h1>
             <p className="subtitle">
               {selected ? selected.accountIds.join("、") : "本地独立账本"} · USD 美股 · 本地数据存储
             </p>
@@ -326,6 +359,16 @@ export function App({ ledgers, selected, selectLedger }: {
               {state.importing ? "导入中..." : "导入历史 XML"}
             </button>
             <button
+              className="btn"
+              disabled={state.deleting || !!state.savingPurpose || state.syncingEquity || !state.hasNavCredentials || navCoolingUntil !== null}
+              title={navCoolingUntil ? `IBKR 限流冷却中，${navCoolingUntil} 后可再试` : state.hasNavCredentials ? "从 IBKR NAV 查询拉取最新净清算" : "请先在「Flex 凭证与设置」填写 Flex Token 与 NAV Query ID"}
+              onClick={() => {
+                void dashboardStore.syncEquity();
+              }}
+            >
+              {state.syncingEquity ? "同步 NAV 中..." : navCoolingUntil ? `NAV 冷却（${navCoolingUntil} 后）` : "同步 NAV"}
+            </button>
+            <button
               className="btn btn-primary"
               disabled={state.deleting || !!state.savingPurpose || state.syncing || !state.hasFlexCredentials || coolingUntil !== null}
               title={coolingUntil ? `IBKR 限流冷却中，${coolingUntil} 后可再试` : state.hasFlexCredentials ? "从 IBKR Flex 拉取最新报文并预览" : "请先填写 Flex 凭证"}
@@ -361,49 +404,85 @@ export function App({ ledgers, selected, selectLedger }: {
 
 
         {showSettings && (
-          <section className="panel settings-panel">
-            <h2 className="section-title">Flex 凭证</h2>
-        <div className="flex-queries">
-          {(["analysis", "nav"] as const).map(purpose => {
-            const analysis = purpose === "analysis";
-            const label = analysis ? "持仓分析" : "净值 NAV";
-            const configured = analysis ? state.hasFlexCredentials : state.hasNavCredentials;
-            return (
-              <form key={purpose} aria-label={label} className="control-group" autoComplete="off"
+          <div className="modal-backdrop" onClick={() => setShowSettings(false)}>
+            <div className="modal cred-modal" role="dialog" aria-modal="true" aria-labelledby="cred-modal-title"
+              onClick={event => event.stopPropagation()}>
+              <div className="cred-modal-head">
+                <div>
+                  <h2 id="cred-modal-title">Flex 凭证与设置</h2>
+                  <p className="subtitle">
+                    详细报表{state.hasFlexCredentials ? "已配" : "未配"} · NAV{state.hasNavCredentials ? "已配" : "未配"}
+                  </p>
+                </div>
+                <button type="button" className="btn" onClick={() => setShowSettings(false)}>关闭</button>
+              </div>
+              <form aria-label="Flex 凭证配置" className="cred-form" autoComplete="off"
                 onSubmit={async event => {
                   event.preventDefault();
                   const form = event.currentTarget;
                   const data = new FormData(form);
-                  if (await dashboardStore.saveFlexCredentials(
-                    purpose, String(data.get("token") ?? ""), String(data.get("queryId") ?? ""),
-                  )) form.reset();
+                  if (await dashboardStore.saveFlexConfig(
+                    String(data.get("token") ?? ""),
+                    String(data.get("analysisQueryId") ?? ""),
+                    String(data.get("navQueryId") ?? ""),
+                  )) {
+                    form.reset();
+                    setShowSettings(false);
+                  }
                 }}>
-                <div className="query-caption">
-                  <strong>{label}</strong>
-                  <span className="muted">{configured ? "已配置" : "未配置"}</span>
+                <label className="cred-field">
+                  <span className="cred-label">
+                    Flex Token
+                    {state.hasFlexToken && <span className="cred-ok" title="已配置" aria-label="已配置">✓</span>}
+                  </span>
+                  <input name="token" type="password" required={!state.hasFlexToken}
+                    placeholder={state.hasFlexToken ? "已配置，留空保持不变" : "输入 Flex Token"}
+                    autoComplete="off" aria-label="Flex Token" />
+                </label>
+                <label className="cred-field">
+                  <span className="cred-label">
+                    详细报表 Query ID
+                    {state.hasFlexCredentials && <span className="cred-ok" title="已配置" aria-label="已配置">✓</span>}
+                  </span>
+                  <input name="analysisQueryId" type="password" inputMode="numeric" pattern="[0-9]*"
+                    placeholder={state.hasFlexCredentials ? "已配置，留空保持不变" : "持仓 / 交易 / 现金流水 Query ID"}
+                    autoComplete="off" aria-label="详细报表 Query ID" />
+                </label>
+                <label className="cred-field">
+                  <span className="cred-label">
+                    NAV Query ID
+                    {state.hasNavCredentials && <span className="cred-ok" title="已配置" aria-label="已配置">✓</span>}
+                  </span>
+                  <input name="navQueryId" type="password" inputMode="numeric" pattern="[0-9]*"
+                    placeholder={state.hasNavCredentials ? "已配置，留空保持不变" : "净清算 Equity Summary Query ID"}
+                    autoComplete="off" aria-label="NAV Query ID" />
+                </label>
+                <p className="subtitle">只填写需要新增或修改的项即可，已配置项留空会自动保留。</p>
+                <div className="modal-actions">
+                  <button type="button" className="btn" onClick={() => setShowSettings(false)}>取消</button>
+                  <button className="btn btn-primary" type="submit"
+                    disabled={state.loading || !!state.savingPurpose || state.syncing || state.syncingEquity}>
+                    {state.savingPurpose ? "保存中…" : "保存"}
+                  </button>
                 </div>
-                <input name="token" type="password" required placeholder="Flex Token"
-                  autoComplete="off" aria-label={label + " Flex Token"} />
-                <input name="queryId" type="password" inputMode="numeric" pattern="[0-9]+" required
-                  placeholder="Query ID" autoComplete="off" aria-label={label + " Query ID"} />
-                <button className="btn" type="submit"
-                  disabled={state.loading || !!state.savingPurpose || state.syncing}>
-                  {state.savingPurpose === purpose ? "保存中…" : configured ? "更新" : "保存"}
-                </button>
               </form>
-            );
-          })}
-          <p className="subtitle">净值查询仅保存配置，净值同步由 Family Fund 执行。</p>
-        </div>
-          </section>
+            </div>
+          </div>
         )}
 
-      {!showSettings && portfolio && (
+      {portfolio && (
         <section className="kpi-grid">
           <div className="kpi-card">
             <div className="kpi-label">在手账面总成本</div>
             <div className="kpi-value">{formatMoney(portfolio.totalBookCost)}</div>
             <div className="kpi-sub">市值 {formatMoney(portfolio.totalMarketValue)}</div>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-label">在手仓位占净清算</div>
+            <div className="kpi-value">{formatPercent(portfolio.totalNavWeightPercent)}</div>
+            <div className="kpi-sub">
+              {portfolio.totalNav !== null ? `合并净清算 ${formatMoney(portfolio.totalNav)}` : "请先配置并点击「同步 NAV」"}
+            </div>
           </div>
           <div className="kpi-card">
             <div className="kpi-label">在手真实摊薄总成本</div>
@@ -442,7 +521,7 @@ export function App({ ledgers, selected, selectLedger }: {
       )}
 
 
-      {!showSettings && <section className="panel">
+      <section className="panel">
         {state.loading && !portfolio ? (
           <div className="empty-state">正在加载本地账本...</div>
         ) : state.activeTab === "open" ? (
@@ -460,25 +539,25 @@ export function App({ ledgers, selected, selectLedger }: {
             onSimulate={(conid, mode) => dashboardStore.openSimulation(conid, mode)}
           />
         ) : state.activeTab === "calendar" ? (
-          <div className="table-wrap">
+          <div className="table-wrap" tabIndex={0} role="region" aria-label="日历流水表">
             <table>
               <thead>
                 <tr>
-                  <th className="left">日期</th>
-                  <th>成交笔数</th>
-                  <th>正股已实现</th>
-                  <th>期权已实现</th>
-                  <th>佣金(仅展示)</th>
-                  <th>股息</th>
-                  <th>预扣税</th>
-                  <th>利息/其他费</th>
-                  <th className="left">涉及标的</th>
+                  <th scope="col">日期</th>
+                  <th scope="col">成交笔数</th>
+                  <th scope="col">正股已实现</th>
+                  <th scope="col">期权已实现</th>
+                  <th scope="col">佣金(仅展示)</th>
+                  <th scope="col">股息</th>
+                  <th scope="col">预扣税</th>
+                  <th scope="col">利息/其他费</th>
+                  <th scope="col">涉及标的</th>
                 </tr>
               </thead>
               <tbody>
                 {state.calendar.map((entry) => (
                   <tr key={entry.eventDate}>
-                    <td className="left"><strong>{entry.eventDate}</strong></td>
+                    <td><strong>{entry.eventDate}</strong></td>
                     <td>{entry.tradeCount}</td>
                     <td className={pnlClassName(entry.stockRealizedPnl)}>
                       {formatSignedMoney(entry.stockRealizedPnl)}
@@ -496,38 +575,38 @@ export function App({ ledgers, selected, selectLedger }: {
                     <td className={pnlClassName(entry.interest)}>
                       {formatSignedMoney(String(Number(entry.interest) + Number(entry.otherFees)))}
                     </td>
-                    <td className="left muted">{entry.symbols.join(", ")}</td>
+                    <td className="muted">{entry.symbols.join(", ")}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap" tabIndex={0} role="region" aria-label="导入记录表">
             <table>
               <thead>
                 <tr>
-                  <th className="left">导入 ID</th>
-                  <th className="left">来源</th>
-                  <th className="left">查询名称</th>
-                  <th className="left">日期区间</th>
-                  <th className="left">导入时间</th>
-                  <th>操作</th>
+                  <th scope="col">导入 ID</th>
+                  <th scope="col">来源</th>
+                  <th scope="col">查询名称</th>
+                  <th scope="col">日期区间</th>
+                  <th scope="col">导入时间</th>
+                  <th scope="col">操作</th>
                 </tr>
               </thead>
               <tbody>
                 {state.imports.map((imp) => (
                   <tr key={imp.importId}>
-                    <td className="left">#{imp.importId}</td>
-                    <td className="left">{imp.sourceType}</td>
-                    <td className="left">{imp.queryName || "--"}</td>
-                    <td className="left">
+                    <td>#{imp.importId}</td>
+                    <td>{imp.sourceType}</td>
+                    <td>{imp.queryName || "--"}</td>
+                    <td>
                       {imp.statementFrom ?? "--"} ~ {imp.statementTo ?? "--"}
                     </td>
-                    <td className="left muted">{imp.importedAt.slice(0, 19).replace("T", " ")}</td>
+                    <td className="muted">{imp.importedAt.slice(0, 19).replace("T", " ")}</td>
                     <td>
                       <button className="btn neg" disabled={state.deleting || state.loading || state.importing ||
-                        state.syncing || state.previewQueue.length > 0} onClick={() => {
+                        state.syncing || state.syncingEquity || state.previewQueue.length > 0} onClick={() => {
                         if (window.confirm(`删除导入 #${imp.importId}（${imp.statementFrom ?? "--"} 至 ${imp.statementTo ?? "--"}）？\n\n将删除数据库中该次导入的独有成交、现金流水及持仓快照，并按其他报表恢复重叠数据。原始 XML 会保留。此操作无法一键撤销。`)) {
                           void dashboardStore.deleteImport(imp);
                         }
@@ -539,7 +618,7 @@ export function App({ ledgers, selected, selectLedger }: {
             </table>
           </div>
         )}
-      </section>}
+      </section>
 
       {state.simConid && longPositions.length > 0 && (
         <DilutionWorkspace

@@ -235,7 +235,8 @@ th,
 td {
   padding: 10px 12px;
   border-bottom: 1px solid var(--border);
-  text-align: right;
+  text-align: center;
+  vertical-align: middle;
   white-space: nowrap;
 }
 
@@ -724,19 +725,21 @@ tbody tr.clickable:hover {
 .position-table td {
   padding: 10px 8px;
   font-size: 13px;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  text-align: center;
+  vertical-align: middle;
+  white-space: nowrap;
 }
 
-.position-table th { vertical-align: bottom; line-height: 1.25; }
-.position-table td:not(.left) { white-space: nowrap; }
+.position-table th { white-space: normal; line-height: 1.25; }
+.position-table td.wrap-cell { white-space: normal; overflow-wrap: anywhere; }
 .position-table .badge { margin: 2px 0 0 4px; }
+.position-table .direction-cell .badge { margin: 0; }
 
 .draggable-th { cursor: grab; user-select: none; }
 .draggable-th.dragging { opacity: 0.4; }
 .draggable-th:hover { background: rgba(var(--accent-rgb), 0.09); }
 
-.th-inner { display: inline-flex; align-items: center; gap: 2px; }
+.th-inner { display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
 .th-move {
   border: 0;
   background: none;
@@ -821,6 +824,29 @@ tbody tr.clickable:hover {
 .settings-panel { padding: 18px 22px; }
 .section-title { margin: 0 0 12px; font-size: 16px; color: var(--heading); }
 .settings-panel .flex-queries { display: flex; flex-direction: column; gap: 10px; }
+
+.cred-modal { width: min(460px, 92vw); }
+.cred-modal-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  margin-bottom: 14px;
+}
+.cred-form { display: flex; flex-direction: column; gap: 12px; }
+.cred-field { display: flex; flex-direction: column; gap: 5px; }
+.cred-label {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  width: 100%;
+  font-size: 12px; font-weight: 600; color: var(--muted);
+}
+.cred-ok {
+  display: inline-grid; place-items: center;
+  width: 16px; height: 16px; border-radius: 50%;
+  background: rgba(36, 138, 61, 0.14); color: var(--pos);
+  font-size: 11px; font-weight: 700; line-height: 1;
+}
+.cred-field input {
+  width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  font-size: 14px;
+}
 .settings-panel .flex-queries .control-group { flex-wrap: wrap; }
 
 .app-sidebar .tabs { display: none; }
