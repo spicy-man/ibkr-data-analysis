@@ -67,6 +67,18 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
     sendResult(res, await handleGetPortfolio(ctx, queryCutoff(req)));
   });
 
+  app.post("/api/recovery-preview", async (req, res) => {
+    if (!ctx.repo.previewRecovery || !req.is("application/json")) {
+      res.status(400).json({ error: "副本请求无效" });
+      return;
+    }
+    try {
+      res.json(await ctx.repo.previewRecovery(ctx.config.defaultCutoffDate));
+    } catch {
+      res.status(409).json({ error: "无法重建副本，请检查本地归档完整性、分户范围和历史覆盖决定。原库未切换。" });
+    }
+  });
+
   app.post("/api/reconciliation", async (req, res) => {
     const confirm = req.body?.confirm;
     if (!ctx.repo.reconcile || !req.is("application/json") ||

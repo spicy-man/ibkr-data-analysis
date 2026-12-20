@@ -210,7 +210,11 @@ export class SQLiteRepository implements AnalysisRepository {
 
   #legacy() {
     return !!this.#db.prepare(`SELECT 1 FROM raw_xml_imports LEFT JOIN report_state USING(import_id)
-      WHERE report_state.import_id IS NULL LIMIT 1`).get();
+      WHERE report_state.import_id IS NULL LIMIT 1`).get() ||
+      !!this.#db.prepare(`SELECT 1 FROM report_state r, json_each(r.sections) s
+        WHERE s.value ->> '$.snapshotDate' IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM snapshot_dates d WHERE d.account_id = s.value ->> '$.accountId'
+            AND d.snapshot_date = s.value ->> '$.snapshotDate') LIMIT 1`).get();
   }
 
   #latestDates() {
@@ -528,7 +532,7 @@ export class SQLiteRepository implements AnalysisRepository {
           p.costBasisMoney,
           p.costBasisPrice,
           p.markPrice,
-          p.marketValue,
+          p.marketValue ?? "", // The existing NOT NULL column uses an empty string for unknown.
           p.fifoPnlUnrealized,
           p.putCall,
           p.strike,
@@ -611,13 +615,23 @@ export class SQLiteRepository implements AnalysisRepository {
     const file = path.join(this.#archiveDir, path.basename(item.filePath));
     if (!fs.lstatSync(file).isFile()) throw new Error("Invalid archive");
     const report = parseFlexXml(fs.readFileSync(file), this.#accounts, "replay");
-    if (report.sha256 !== item.sha256) throw new Error("Archive mismatch");
+    if (report.sha256 !== item.sha256 ||
+        JSON.stringify([...report.accountIds].sort()) !== JSON.stringify([...item.accountIds].sort()))
+      throw new Error("Archive mismatch");
     return report;
   }
 
   // Rebuild in confirmation order. A removed snapshot can restore contracts
   // absent from the replacement, so replaying just the removed keys is unsafe.
   #replay(imports: ImportRecord[]) {
+    const indexed = Number(this.#db.prepare("SELECT count(*) AS n FROM report_state").get()!.n);
+    const imported = Number(this.#db.prepare("SELECT count(*) AS n FROM raw_xml_imports").get()!.n);
+    if (indexed !== imported && (indexed || this.#db.prepare("SELECT 1 FROM snapshot_dates LIMIT 1").get()))
+      throw new Error("区段版本不明确");
+    const unindexed = !indexed && imported > 0;
+    if (unindexed) {
+      this.#db.exec("CREATE TEMP TABLE retained_positions AS SELECT * FROM position_snapshots");
+    }
     // Older releases applied same-day positions unconditionally. Their
     // import_overwrite setting only described trades and cash.
     for (const row of this.#db.prepare(`SELECT import_id FROM raw_xml_imports
@@ -630,6 +644,30 @@ export class SQLiteRepository implements AnalysisRepository {
       const saved = this.getSetting(`import_overwrite:${item.importId}`);
       this.#applyReport(this.#readArchive(item), item.importId, saved === "1" ? true : saved === "0" ? false : null);
     }
+    if (unindexed) {
+      // A modern keep decision can look like an old unconditional replacement
+      // after index loss. Require independent evidence for every repeated day.
+      // Old parsers persisted absent market values as zero. Only normalize
+      // when the exact same source row proves that the field was absent.
+      this.#db.exec(`UPDATE temp.retained_positions AS old SET market_value=''
+        WHERE old.market_value='0' AND EXISTS (
+          SELECT 1 FROM position_snapshots p WHERE p.snapshot_date=old.snapshot_date
+          AND p.account_id=old.account_id AND p.conid=old.conid
+          AND p.import_id=old.import_id AND p.market_value='')`);
+      const rows = (table: "retained_positions" | "position_snapshots") => `
+        SELECT account_id, snapshot_date, conid, asset_category, underlying_conid, currency,
+          symbol, underlying_symbol, quantity, cost_basis_money, cost_basis_price, mark_price,
+          market_value, fifo_pnl_unrealized, multiplier, put_call, strike, expiry
+        FROM ${table} JOIN repeated USING(account_id, snapshot_date)`;
+      const before = rows("retained_positions"), after = rows("position_snapshots");
+      const conflict = this.#db.prepare(`WITH repeated AS (
+        SELECT s.value ->> '$.accountId' AS account_id, s.value ->> '$.snapshotDate' AS snapshot_date
+        FROM report_state r, json_each(r.sections) s
+        WHERE s.value ->> '$.snapshotDate' IS NOT NULL GROUP BY 1,2 HAVING count(*) > 1
+      ) SELECT EXISTS(${before} EXCEPT ${after}) OR EXISTS(${after} EXCEPT ${before}) AS mismatch`).get();
+      if (conflict?.mismatch) throw new Error("同日快照版本不明确");
+      this.#db.exec("DROP TABLE temp.retained_positions");
+    }
   }
 
   // Keep the working database and its archives untouched during a rehearsal.
@@ -638,9 +676,11 @@ export class SQLiteRepository implements AnalysisRepository {
     const dir = fs.mkdtempSync(path.join(path.dirname(this.#archiveDir), "review-"));
     const db = path.join(dir, "ibkr.db");
     const archive = path.join(dir, "raw_xml");
-    this.#db.prepare("VACUUM INTO ?").run(db);
-    const copy = new SQLiteRepository(db, archive, this.#accounts);
+    let copy: SQLiteRepository | undefined;
+    let complete = false;
     try {
+      this.#db.prepare("VACUUM INTO ?").run(db);
+      copy = new SQLiteRepository(db, archive, this.#accounts);
       for (const item of copy.listImports()) {
         if (!item.filePath) throw new Error("Missing archive");
         const name = path.basename(item.filePath);
@@ -651,9 +691,29 @@ export class SQLiteRepository implements AnalysisRepository {
         copy.#db.prepare("UPDATE raw_xml_imports SET file_path=? WHERE import_id=?").run(target, item.importId);
       }
       copy.rebuildFromArchives();
+      if (copy.#legacy() || copy.#db.prepare("PRAGMA foreign_key_check").get() ||
+          copy.#db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") throw new Error("副本校验失败");
+      complete = true;
       return path.basename(dir);
     } finally {
-      copy.close();
+      copy?.close();
+      if (!complete) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  previewRecovery(defaultCutoff: string | null) {
+    if (!this.#archiveDir || !this.#legacy()) throw new Error("无需重建");
+    const dir = path.join(path.dirname(this.#archiveDir), this.rebuildCopy());
+    try {
+      const copy = new SQLiteRepository(path.join(dir, "ibkr.db"), path.join(dir, "raw_xml"), this.#accounts);
+      try {
+        const cutoff = (copy.getSetting("cutoff_date") ?? defaultCutoff) || null;
+        return summarizeActivity(copy.readActivity(cutoff ?? undefined), cutoff);
+      } finally {
+        copy.close();
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   }
 
@@ -696,6 +756,12 @@ export class SQLiteRepository implements AnalysisRepository {
     try {
       const cutoff = (this.getSetting("cutoff_date") ?? defaultCutoff) || null;
       const summary = summarizeActivity(this.#activity(cutoff ?? undefined), cutoff);
+      if (summary.integrity?.legacy) {
+        if (confirm !== undefined) throw new Error("旧库不可确认");
+        this.#db.exec("COMMIT");
+        return { version: summary.version, cutoff, fingerprint: "", verified: false,
+          lines: [], actions: [], issues: ["旧库缺少区段或快照索引，请先从本地归档重建副本"] };
+      }
       const archives = this.listImports().reverse().map(item => {
         const importId = item.importId;
         const overwrite = this.getSetting("import_overwrite:" + importId) === "1";
@@ -755,6 +821,18 @@ export class SQLiteRepository implements AnalysisRepository {
     const data = { positions, trades, cash };
     if (!includePositions) return data;
     const legacy = this.#legacy();
+    if (legacy) {
+      const ids = this.#accounts ?? [...new Set([
+        ...this.listImports().flatMap(item => item.accountIds),
+        ...this.#db.prepare(`SELECT account_id FROM position_snapshots UNION SELECT account_id FROM trades
+          UNION SELECT account_id FROM cash_transactions`).all().map(row => String(row.account_id)),
+      ])];
+      const version = this.#revision() + "/" + (sinceDate ?? "");
+      return {
+        positions: [], trades: trades.filter(t => ids.includes(t.accountId)), cash: cash.filter(c => ids.includes(c.accountId)),
+        integrity: assessCoverage([], new Map(), ids, [], [], sinceDate, version, true),
+      };
+    }
     const evidence: Evidence[] = [];
     for (const row of this.#db.prepare("SELECT * FROM report_state ORDER BY import_id").all()) {
       const sections: ParsedFlexReport["sections"] = JSON.parse(String(row.sections));
@@ -763,7 +841,7 @@ export class SQLiteRepository implements AnalysisRepository {
         warnings: warnings.filter(w => w.section === s.section && w.accountId === s.accountId &&
           (w.statementIndex === undefined || w.statementIndex === Math.floor(index / 3))) });
     }
-    if (!legacy && !evidence.length) return data;
+    if (!evidence.length) return data;
     const anchors = new Map<string, { date: string; importId: number }>();
     const days = new Map<string, typeof anchors>();
     for (const row of this.#db.prepare("SELECT * FROM snapshot_dates ORDER BY snapshot_date DESC").all()) {
@@ -826,7 +904,7 @@ export class SQLiteRepository implements AnalysisRepository {
       costBasisMoney: String(row.cost_basis_money),
       costBasisPrice: String(row.cost_basis_price),
       markPrice: String(row.mark_price),
-      marketValue: String(row.market_value),
+      marketValue: row.market_value === "" ? null : String(row.market_value),
       fifoPnlUnrealized: String(row.fifo_pnl_unrealized),
       currency: String(row.currency),
       putCall: row.put_call === null ? null : String(row.put_call),

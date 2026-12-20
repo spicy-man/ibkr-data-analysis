@@ -345,7 +345,7 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
           costBasisMoney: parseNumericString(attrs.costBasisMoney, "costBasisMoney"),
           costBasisPrice: parseNumericString(attrs.costBasisPrice, "costBasisPrice", "0"),
           markPrice: parseNumericString(attrs.markPrice, "markPrice", "0"),
-          marketValue: parseNumericString(attrs.positionValue, "positionValue", "0"),
+          marketValue: attrs.positionValue?.trim() ? parseNumericString(attrs.positionValue, "positionValue") : null,
           fifoPnlUnrealized: parseNumericString(attrs.fifoPnlUnrealized, "fifoPnlUnrealized", "0"),
           currency,
           putCall: (attrs.putCall ?? "").trim().toUpperCase() || null,

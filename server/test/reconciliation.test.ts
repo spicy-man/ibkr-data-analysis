@@ -6,7 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { loadConfig } from "../src/config.ts";
 import { SQLiteRepository } from "../src/db/repository.ts";
-import type { Reconciliation } from "../../shared/src/types.ts";
+import type { PortfolioSummary, Reconciliation } from "../../shared/src/types.ts";
 import { createExpressApp } from "../src/api/expressApp.ts";
 import { once } from "node:events";
 import { action, buys, day, leg, opening, option, statement, stock, trade, xml } from "./fixtures/reconciliation.ts";
@@ -266,4 +266,93 @@ test("期权平仓已实现的微小差额在重建后仍阻止确认", t => {
   assert.throws(() => repo.reconcile(null, result.fingerprint), /核对未通过/);
   repo.rebuildFromArchives();
   assert.deepEqual(repo.reconcile(null), result);
+});
+
+test("旧库只在隔离副本恢复，分户异日不相加，空仓和未知市值有别", async t => {
+  const { repo, config } = setup(t, statement(stock(4,0)) + statement("","","","","2025-01-02","U0000002"));
+  const db = new DatabaseSync(config.dbPath);
+  db.exec("DELETE FROM report_state; DELETE FROM snapshot_dates");
+  db.close();
+  const before = repo.readActivity();
+  const server = createExpressApp({ repo, config }).listen(0,"127.0.0.1");
+  t.after(() => { server.close(); });
+  await once(server,"listening");
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+  const base = "http://127.0.0.1:" + addr.port + "/api/";
+  const post = (route: string, payload = {}) => fetch(base + route, {
+    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload),
+  });
+  const live = await fetch(base + "portfolio");
+  assert.equal(live.status,409);
+  const summary = await live.json() as PortfolioSummary;
+  assert.equal(summary.integrity?.legacy,true);
+  assert.deepEqual(summary.accounts.map(a => a.totalBookCost),[null,null]);
+  const report = await (await post("reconciliation")).json();
+  assert.equal(report.issues.length,1);
+  assert.equal(report.lines.length,0);
+  assert.equal((await post("reconciliation",{confirm:"0".repeat(64)})).status,409);
+  const preview = await (await post("recovery-preview")).json();
+  assert.deepEqual(preview, JSON.parse(JSON.stringify(repo.previewRecovery(null))));
+  assert.equal(preview.version,summary.version);
+  assert.equal(preview.totalBookCost,null);
+  assert.equal(preview.accounts[0].openPositions[0].openQty,"4");
+  assert.equal(preview.accounts[0].totalMarketValue,null);
+  assert.equal(preview.accounts[0].totalBookCost,"0");
+  assert.equal(preview.accounts[1].asOfDate,"2025-01-02");
+  assert.equal(preview.accounts[1].totalMarketValue,"0");
+  assert.equal((await post("simulation-basis",{kind:"single",version:preview.version,underlyingConid:"1"})).status,409);
+  assert.deepEqual(repo.readActivity(),before);
+  fs.writeFileSync(repo.listImports()[0]!.filePath!,"broken");
+  const failed = await post("recovery-preview");
+  assert.equal(failed.status,409);
+  assert.doesNotMatch(await failed.text(),/xml|U0000001|broken/);
+  assert.ok(!fs.readdirSync(config.dataDir).some(name => name.startsWith("review-")));
+});
+
+test("缺快照索引重建保留账面和市值，缺报继续阻断摊薄", t => {
+  const { repo, config } = setup(t,statement(stock(3,90).replace("/>",' positionValue="108"/>')).replace("<Trades></Trades>",""));
+  const db = new DatabaseSync(config.dbPath);
+  db.exec("DELETE FROM snapshot_dates");
+  db.close();
+  const copy = repo.previewRecovery(null);
+  assert.equal(copy.totalBookCost,"90");
+  assert.equal(copy.totalMarketValue,"108");
+  assert.equal(copy.totalDilutedCost,null);
+  assert.equal(copy.openPositions[0]?.dilutedUnitCost,null);
+  assert.equal(copy.accounts[0]?.asOfDate,day);
+});
+
+test("区段差异逐条保留导入和日期，不能确认", t => {
+  const { repo, config } = setup(t,Array.from({length:120},(_,i) =>
+    statement("","","","",new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10))).join(""));
+  const db = new DatabaseSync(config.dbPath);
+  db.exec(`UPDATE report_state SET sections=replace(sections,'"status":"empty"','"status":"complete"')`);
+  db.close();
+  const report = repo.reconcile(null);
+  assert.equal(report.issues.filter(i => i.includes("U0000001 #1 Trades 区段状态不一致")).length,120);
+  assert.ok(report.issues.some(i => i.includes("2025-04-30")));
+  assert.throws(() => repo.reconcile(null,report.fingerprint));
+});
+
+test("双索引丢失不能反转同日保留决定，包括后报空仓", t => {
+  for (const later of [stock(95,1000), stock(100,950), "",
+    stock(100,1000).replace("/>", ' fifoPnlUnrealized="1"/>')]) {
+    const { repo, config } = setup(t,statement(stock(100,1000)));
+    repo.importFlexXml(xml(statement(later)),"manual_file",{overwrite:false});
+    const db = new DatabaseSync(config.dbPath);
+    db.exec("DELETE FROM report_state; DELETE FROM snapshot_dates");
+    db.close();
+    assert.throws(() => repo.previewRecovery(null),/版本不明确/);
+  }
+});
+
+test("旧版缺市值曾落零，同一来源可以恢复未知", t => {
+  const body = statement(stock(100,1000));
+  const { repo, config } = setup(t,body);
+  repo.importFlexXml(xml(body + " "),"manual_file",{overwrite:true});
+  const db = new DatabaseSync(config.dbPath);
+  db.exec("DELETE FROM report_state; DELETE FROM snapshot_dates; UPDATE position_snapshots SET market_value='0'");
+  db.close();
+  assert.equal(repo.previewRecovery(null).totalMarketValue,null);
 });

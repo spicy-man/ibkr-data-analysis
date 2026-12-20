@@ -1,3 +1,5 @@
+import { CalculationInfo } from "./CalculationInfo";
+import { IssueList } from "./IssueList";
 import { useState } from "react";
 import type { ActionEvidence, PortfolioSummary, Reconciliation } from "../../shared/src/types";
 import { formatMoney } from "./format";
@@ -19,6 +21,7 @@ export function ActionDetail({ action: a }: { action: ActionEvidence }) {
 
 const pageSize = 100;
 export function ReconciliationPanel({ summary }: { summary: PortfolioSummary }) {
+  const [preview, setPreview] = useState<PortfolioSummary>();
   const [report, setReport] = useState<Reconciliation>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -29,6 +32,13 @@ export function ReconciliationPanel({ summary }: { summary: PortfolioSummary }) 
     setBusy(true);
     setError("");
     try {
+      if (summary.integrity?.legacy) {
+        setPreview(undefined);
+        const copy = await dashboardStore.previewRecovery();
+        if (copy.version !== summary.version) throw new Error("账本版本已变化，请刷新页面");
+        setPreview(copy);
+        return;
+      }
       const result = await dashboardStore.reconcile(confirm);
       if (result.version !== summary.version) throw new Error("账本版本已变化，请刷新页面");
       setReport(result);
@@ -42,6 +52,18 @@ export function ReconciliationPanel({ summary }: { summary: PortfolioSummary }) 
       setBusy(false);
     }
   }
+  if (summary.integrity?.legacy) return <section className="panel recovery">
+    <strong>旧库缺少区段或快照索引，持仓未知</strong>
+    <p>请用本地归档重建临时副本，展开分户核对日期和持仓。无需重新下载，原库保持不变，暂停推演和确认。</p>
+    <button className="btn btn-primary" disabled={busy} onClick={() => void run()}>
+      {busy ? "重建中…" : "从本地归档预览副本"}
+    </button>
+    {error && <p role="alert">{error}</p>}
+    {preview && <>
+      <h3>副本预览 · 未切换工作库</h3>
+      <CalculationInfo summary={preview} preview />
+    </>}
+  </section>;
   const differences = report?.lines.filter(l => l.difference !== "0").length ?? 0;
   const rows = report?.lines.filter(l => (!onlyIssues || l.difference !== "0") &&
     (!query || [l.accountId,l.date,l.conid,l.event,l.field,"#"+l.importId].some(s => s.includes(query)))) ?? [];
@@ -61,7 +83,9 @@ export function ReconciliationPanel({ summary }: { summary: PortfolioSummary }) 
     {report && <>
       {summary.accounts.map(a => <div key={a.accountId}>{a.accountId} · {report.cutoff ?? a.integrity?.coverage[0]?.earliestDate ?? "?"}
         {" 至 "}{a.asOfDate ?? "?"} · 版本 {report.version.slice(0,10)}</div>)}
-      {report.issues.map((issue,i) => <div role="alert" key={i}>{issue}</div>)}
+      <IssueList issues={report.issues} />
+      <details key={report.fingerprint}>
+      <summary>核对明细 · {report.lines.length} 项 · 公司行动 {report.actions.length} 项</summary>
       {report.actions.map((a,i) => <div key={i}>公司行动 #{a.importId}<ActionDetail action={a} /></div>)}
       <div className="toolbar">
         <input type="search" aria-label="查找核对项" placeholder="账户、合约、流水或字段" value={query}
@@ -84,6 +108,7 @@ export function ReconciliationPanel({ summary }: { summary: PortfolioSummary }) 
             </td>
           </tr>)}</tbody>
       </table></div>
+      </details>
     </>}
   </section>;
 }

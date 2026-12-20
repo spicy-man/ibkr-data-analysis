@@ -109,6 +109,11 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const dashboardStore = {
+  previewRecovery() {
+    return fetchJson<PortfolioSummary>("/api/recovery-preview", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+  },
   reconcile(confirm?: string) {
     return fetchJson<Reconciliation>("/api/reconciliation", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm }),
