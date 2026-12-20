@@ -225,3 +225,45 @@ test("resolve superseded snapshots and explained isolation, preserve missing map
   assert.ok(result.lines.some(l => l.field === "未映射记录" && l.source === "1" && l.system === "1"));
   assert.throws(() => repo.reconcile(null,result.fingerprint));
 });
+
+test("逐日报表缺周末区段时，重建不能将缺报当作零流水", t => {
+  const daily = (date: string) => statement(stock(3, 90), "", "", "", date)
+    .replace('fromDate="' + day + '"', 'fromDate="' + date + '"');
+  const { repo } = setup(t, daily("2025-01-02") + daily("2025-01-03") + daily("2025-01-06"));
+  const start = "2025-01-03";
+  const result = repo.reconcile(start);
+  for (const section of ["Trades", "CashTransactions"])
+    assert.ok(result.issues.some(i => i.includes(section + " 缺少 2025-01-04 至 2025-01-05")));
+  assert.ok(result.lines.some(l => l.field === "摊薄单价" && l.system === null));
+  assert.throws(() => repo.reconcile(start, result.fingerprint), /核对未通过/);
+  repo.rebuildFromArchives();
+  assert.deepEqual(repo.reconcile(start), result);
+});
+
+test("同一合约跨户等量反向变化仍需逐户解释", t => {
+  const other = "U0000002";
+  const { repo } = setup(t, opening(stock(7, 70)) + statement(stock(4, 40)) +
+    opening(stock(1, 10), other) + statement(stock(4, 40), "", "", "", day, other));
+  const result = repo.reconcile(null);
+  assert.deepEqual(result.issues, []);
+  assert.deepEqual(result.lines.filter(l => l.difference !== "0")
+    .map(l => [l.accountId, l.field, l.source, l.system]), [
+    ["U0000001", "期末数量", "7", "4"],
+    [other, "期末数量", "1", "4"],
+  ]);
+  assert.throws(() => repo.reconcile(null, result.fingerprint), /核对未通过/);
+  repo.rebuildFromArchives();
+  assert.deepEqual(repo.reconcile(null), result);
+});
+
+test("期权平仓已实现的微小差额在重建后仍阻止确认", t => {
+  const trades = leg("open", -1, 3, 0, false) + leg("close", 1, 2, 99.99999999, true);
+  const { repo } = setup(t, opening() + statement("", trades));
+  const result = repo.reconcile(null);
+  assert.deepEqual(result.issues, []);
+  assert.deepEqual(result.lines.filter(l => l.difference !== "0").map(l => [l.field, l.difference]),
+    [["平仓已实现", "0.00000001"]]);
+  assert.throws(() => repo.reconcile(null, result.fingerprint), /核对未通过/);
+  repo.rebuildFromArchives();
+  assert.deepEqual(repo.reconcile(null), result);
+});
