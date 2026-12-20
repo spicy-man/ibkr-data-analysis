@@ -1,6 +1,6 @@
 # IBKR 持仓与真实摊薄成本分析器
 
-Family Fund 独立孵化的投资分析子项目。参见[集成计划](docs/INTEGRATION.md)和[开发规范](AGENTS.md)。
+Family Fund 独立孵化的投资分析子项目。参见[集成计划](docs/INTEGRATION.md)、[开发规范](AGENTS.md)和[UI 设计规范](docs/DESIGN_SYSTEM.md)。
 
 完全运行在本地的 IBKR 美股（USD）多子账号合并持仓与真实摊薄成本分析工具，基于 **Node.js 24 + TypeScript + Express + React（禁用 `useEffect`）** 构建。
 
@@ -67,7 +67,7 @@ Family Fund 独立孵化的投资分析子项目。参见[集成计划](docs/INT
 
 1. 在本地仓库根目录复制 `.env.example` 为 `.env`，填入 `IBKR_FLEX_TOKEN`、`IBKR_FLEX_QUERY_ID`（严禁提交到 git）。
 2. **时间范围建议设为最近 30 天（或年初至今 YTD）**，而非“仅昨天”。SQLite 仓储层按唯一主键做幂等去重，重叠拉取不会重复入账，还能顺手捕获股息/预扣税冲销和 T+1 费用微调。
-3. **冷启动历史数据**：IBKR Flex Web Service 单次最多查询约 365 天，更早的历史记录可在 IBKR 后台手动导出 XML 后放到 `data/` 或在仪表盘「导入记录」页签直接上传；导入后原始报表保存在 `data/raw_xml/`，索引和明细保存在 `data/ibkr.db`。
+3. **冷启动历史数据**：IBKR Flex Web Service 单次最多查询约 365 天，更早的历史记录可在 IBKR 后台手动导出 XML 后放到 `data/` 或点击页头「导入历史 XML」上传，导入记录可在「当前合并持仓」页底部查看；导入后原始报表保存在 `data/raw_xml/`，索引和明细保存在 `data/ibkr.db`。
 4. **定期备份**：请定期将本地 `data/ibkr.db` 备份到你信任的本地磁盘或加密存储中（切勿放进 Git 仓库）。
 
 ## 摊薄成本口径与 FIFO 说明

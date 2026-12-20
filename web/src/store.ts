@@ -11,7 +11,7 @@ import type {
   SymbolLedgerEvent,
 } from "../../shared/src/types.js";
 
-export type ActiveTab = "open" | "rebalance" | "closed" | "calendar" | "imports";
+export type ActiveTab = "open" | "rebalance" | "closed" | "calendar";
 export type SimMode = "single" | "batch" | "zeroCost";
 
 export interface DashboardState extends FlexStatus {

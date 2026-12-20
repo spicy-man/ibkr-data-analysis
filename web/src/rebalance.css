@@ -22,7 +22,7 @@
 }
 
 .rebal-inline-field,
-.rebal-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); min-width: 0; }
+.rebal-field { display: flex; flex-direction: column; gap: 5px; font: var(--text-caption); color: var(--muted); min-width: 0; }
 .rebal-inline-field input,
 .rebal-inline-field select,
 .rebal-field input,
@@ -32,7 +32,7 @@
   border: 1px solid var(--border);
   background: #fff;
   color: var(--ink);
-  font-size: 13px;
+  font: var(--text-body);
   font-variant-numeric: tabular-nums;
 }
 .rebal-inline-field input, .rebal-inline-field select { height: 36px; border-radius: 9px; padding: 0 10px; }
@@ -40,7 +40,7 @@
 .rebal-inline-field input:focus, .rebal-inline-field select:focus { outline: 2px solid rgba(var(--accent-rgb), 0.18); border-color: var(--accent); }
 .rebal-field input:focus, .rebal-field select:focus { outline: 2px solid rgba(var(--accent-rgb), 0.16); border-color: var(--accent); }
 .rebal-inline-field.is-invalid input { border-color: var(--neg); background: #fef2f2; }
-.rebal-field-hint { font-size: 11px; line-height: 1.2; }
+.rebal-field-hint { font: var(--text-caption); }
 
 .rebal-dup-warn {
   display: inline-flex;
@@ -50,7 +50,7 @@
   border-radius: 7px;
   background: var(--warn-bg);
   color: var(--warn-ink);
-  font-size: 11.5px;
+  font: var(--text-caption);
 }
 .rebal-dup-warn button {
   border: 1px solid rgba(146, 64, 14, 0.25);
@@ -58,8 +58,8 @@
   color: var(--warn-ink);
   border-radius: 5px;
   padding: 1px 6px;
-  font-size: 11px;
-  font-weight: 600;
+  font: var(--text-caption-strong);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 
@@ -83,8 +83,8 @@
   font-variant-numeric: tabular-nums;
 }
 .rebal-side-kpi {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   align-content: center;
   align-items: baseline;
   gap: 2px 8px;
@@ -94,16 +94,15 @@
 }
 .rebal-side-kpi + .rebal-side-kpi { border-top: 1px solid var(--border); }
 .rebal-side-kpi .kpi-label { margin: 0; text-align: left; color: #475569; }
-.rebal-side-kpi .kpi-value { font-size: clamp(16px, 1.25cqi, 22px); letter-spacing: -0.025em; }
-.rebal-side-kpi .kpi-sub { grid-column: 1 / -1; margin: 0; color: #617188; }
+.rebal-side-kpi .kpi-value { margin-left: auto; letter-spacing: -0.025em; }
+.rebal-side-kpi .kpi-sub { flex-basis: 100%; margin: 0; color: #617188; }
 .rebal-side-kpi.is-deficit .kpi-value { color: #bd2436; }
-.rebal-side-kpi.is-peak .kpi-value { color: #a34b0b; }
 .rebal-diagram-body .rebal-empty-diagram { display: grid; place-items: center; }
 .rebal-steps-panel, .rebal-diagram-panel, .rebal-compare-panel { padding: 16px 18px; }
 .rebal-section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
-.rebal-section-head h2 { margin: 0; font-size: 16px; font-weight: 700; color: var(--heading); }
+.rebal-section-head h2 { margin: 0; color: var(--heading); }
 
-.rebal-btn-sell, .rebal-btn-buy { font-weight: 600; }
+.rebal-btn-sell, .rebal-btn-buy { font-weight: var(--fw-semibold); }
 .rebal-btn-sell { background: #fff7ed; border-color: #fdba74; color: #c2410c; }
 .rebal-btn-sell:hover:not(:disabled) { background: #ffedd5; border-color: #fb923c; }
 .rebal-btn-buy { background: #eff6ff; border-color: #93c5fd; color: #0a63b8; }
@@ -118,7 +117,7 @@
   color: var(--muted);
   background: rgba(248, 250, 252, 0.72);
 }
-.rebal-empty-steps p, .rebal-empty-diagram p { margin: 0 0 14px; font-size: 13px; }
+.rebal-empty-steps p, .rebal-empty-diagram p { margin: 0 0 14px; font: var(--text-body); }
 .rebal-empty-diagram p { margin-bottom: 0; }
 .rebal-empty-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 
@@ -160,18 +159,17 @@
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.06);
   color: var(--heading);
-  font-size: 12px;
-  font-weight: 700;
+  font: var(--text-caption-strong);
   font-variant-numeric: tabular-nums;
 }
 
 .rebal-action-toggle { display: inline-flex; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: #f8fafc; }
-.rebal-action-toggle button { border: none; background: transparent; padding: 4px 12px; font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer; }
+.rebal-action-toggle button { border: none; background: transparent; padding: 4px 12px; font: var(--text-caption-strong); color: var(--muted); cursor: pointer; }
 .rebal-action-toggle button.active.sell { background: #ea580c; color: #fff; }
 .rebal-action-toggle button.active.buy { background: #0a63b8; color: #fff; }
 
 .rebal-step-controls { display: flex; gap: 6px; }
-.rebal-icon-btn { width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--border); background: #fff; color: var(--ink); cursor: pointer; font-size: 14px; line-height: 1; }
+.rebal-icon-btn { width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--border); background: #fff; color: var(--ink); cursor: pointer; font: var(--text-body); }
 .rebal-icon-btn:hover:not(:disabled), .rebal-zoom button:hover:not(:disabled) { background: #f1f5f9; }
 .rebal-icon-btn:disabled, .rebal-zoom button:disabled { opacity: 0.4; cursor: not-allowed; }
 .rebal-icon-btn.danger:hover:not(:disabled) { background: #fef2f2; color: var(--neg); border-color: rgba(215, 0, 21, 0.3); }
@@ -195,7 +193,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font: var(--text-caption);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -207,14 +205,14 @@
   border-radius: 7px;
   background: #f8fafc;
   color: var(--ink);
-  font-size: 12.5px;
+  font: var(--text-body);
   font-variant-numeric: tabular-nums;
 }
 .rebal-inline-mini input:focus { background: #fff; outline: 2px solid rgba(var(--accent-rgb), 0.16); border-color: var(--accent); }
 .rebal-inline-note { flex: 1 1 88px; min-width: 80px; }
 .rebal-inline-note input { flex: 1 1 0; width: 100%; min-width: 0; }
 .rebal-fee-pill {
-  font-size: 11.5px;
+  font: var(--text-caption-strong);
   color: var(--muted);
   background: rgba(15, 23, 42, 0.045);
   border-radius: 6px;
@@ -231,14 +229,14 @@
   color: var(--accent);
   border-radius: 5px;
   padding: 2px 6px;
-  font-size: 11px;
-  font-weight: 600;
+  font: var(--text-caption-strong);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   white-space: nowrap;
 }
 .rebal-quick-links button:hover { background: rgba(var(--accent-rgb), 0.18); }
 
-.rebal-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; white-space: nowrap; }
+.rebal-check { display: inline-flex; align-items: center; gap: 6px; font: var(--text-caption); color: var(--muted); cursor: pointer; user-select: none; white-space: nowrap; }
 
 /* 2x2 紧凑结果带：贴底对齐，左列左对齐、右列右对齐 */
 .rebal-step-metrics {
@@ -259,16 +257,16 @@
   min-width: 0;
 }
 .rebal-metric:nth-child(even) { text-align: right; }
-.rebal-metric-label { font-size: 11px; color: var(--muted); }
-.rebal-metric-val { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 4px; font-size: 12.5px; color: var(--ink); line-height: 1.35; }
+.rebal-metric-label { font: var(--text-caption-strong); color: var(--muted); }
+.rebal-metric-val { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 4px; font: var(--text-body-strong); font-variant-numeric: tabular-nums; color: var(--ink); }
 .rebal-metric:nth-child(even) .rebal-metric-val { justify-content: flex-end; }
-.rebal-metric-val strong { font-weight: 700; }
-.rebal-metric-val em { font-style: normal; font-weight: 600; font-size: 11.5px; }
+.rebal-metric-val strong { font-weight: var(--fw-semibold); }
+.rebal-metric-val em { font-style: normal; font: var(--text-caption-strong); font-variant-numeric: tabular-nums; }
 
-.rebal-step-error { margin-top: auto; padding: 8px 12px; border-radius: 9px; background: #fef2f2; color: #b91c1c; font-size: 12.5px; font-weight: 500; }
+.rebal-step-error { margin-top: auto; padding: 8px 12px; border-radius: 9px; background: #fef2f2; color: #b91c1c; font: var(--text-caption-strong); }
 
 .rebal-seg { display: inline-flex; background: rgba(15, 23, 42, 0.05); border-radius: 9px; padding: 3px; }
-.rebal-seg button { border: none; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; padding: 5px 12px; border-radius: 7px; cursor: pointer; }
+.rebal-seg button { border: none; background: transparent; color: var(--muted); font: var(--text-caption-strong); padding: 5px 12px; border-radius: 7px; cursor: pointer; }
 .rebal-seg button.active { background: #fff; color: var(--accent); box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1); }
 
 .rebal-zoom { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 8px; background: #fff; overflow: hidden; }
@@ -279,12 +277,11 @@
   height: 30px;
   min-width: 28px;
   padding: 0 7px;
-  font-size: 13px;
-  font-weight: 600;
+  font: var(--text-body-strong);
   cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
-.rebal-zoom .rebal-zoom-val { min-width: 46px; font-size: 12px; color: var(--muted); border-left: 1px solid var(--border); border-right: 1px solid var(--border); }
+.rebal-zoom .rebal-zoom-val { min-width: 46px; font: var(--text-caption-strong); font-variant-numeric: tabular-nums; color: var(--muted); border-left: 1px solid var(--border); border-right: 1px solid var(--border); }
 
 .rebal-svg-wrap {
   display: flex;
@@ -301,14 +298,14 @@
 
 /* 调仓前后对比表：单元格上下两行对比，7 列在 1080px 内零横滚 */
 .rebal-compare-table th,
-.rebal-compare-table td { padding: 10px 11px; }
-.rebal-cell-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; line-height: 1.3; }
-.rebal-cell-main { font-size: 13px; font-weight: 700; color: var(--ink); }
+.rebal-compare-table td { padding-inline: 11px; }
+.rebal-cell-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.rebal-cell-main { color: var(--ink); }
 .rebal-cell-main.pos { color: var(--pos); }
 .rebal-cell-main.neg { color: var(--neg); }
-.rebal-cell-main.muted { color: var(--muted); font-weight: 600; }
-.rebal-cell-sub { font-size: 11.5px; color: var(--muted); }
-.rebal-cell-delta { margin-left: 5px; font-weight: 600; }
+.rebal-cell-main.muted { color: var(--muted); font-weight: var(--fw-semibold); }
+.rebal-cell-sub { font: var(--table-number-dense); font-variant-numeric: tabular-nums; color: var(--muted); }
+.rebal-cell-delta { margin-left: 5px; font-weight: var(--fw-semibold); }
 
 @container rebal (min-width: 996px) {
   .rebal-diagram-body.has-aside {

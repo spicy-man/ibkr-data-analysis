@@ -181,17 +181,6 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
           : "请先同步 NAV 以计算杠杆率",
     },
     {
-      label: "卖出净释放",
-      valueClass: "pos",
-      value: money2(planResult.cash.totalReleased),
-      sub: `买入 ${money2(planResult.cash.totalDeployed)} · 佣金 ${money2(planResult.cash.totalFees)}`,
-    },
-    {
-      label: "调仓后摊薄总成本",
-      value: money2(planResult.totalAfterDilutedCost),
-      sub: `调仓前 ${money2(planResult.totalBeforeDilutedCost)}（${signedMoney2(planResult.totalAfterDilutedCost - planResult.totalBeforeDilutedCost)}）`,
-    },
-    {
       label: endingCashNeg ? "资金池净缺口" : "调仓后现金结余",
       valueClass: endingCashNeg ? "neg" : "pos",
       cardClass: endingCashNeg ? "is-deficit" : "",
@@ -201,13 +190,6 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
         : planResult.cash.utilizationPercent !== null
           ? `可用资金利用率 ${pct2(planResult.cash.utilizationPercent)}`
           : "尚未配置资金",
-    },
-    {
-      label: "过程峰值资金缺口",
-      valueClass: planResult.cash.peakDeficit > ZERO ? "neg" : "",
-      cardClass: planResult.cash.peakDeficit > ZERO ? "is-peak" : "",
-      value: planResult.cash.peakDeficit > ZERO ? `-${money2(planResult.cash.peakDeficit)}` : "$0.00",
-      sub: planResult.cash.peakDeficit > ZERO ? "先买后卖存在临时垫资需求" : "全程现金流为正，无需垫资",
     },
   ];
 

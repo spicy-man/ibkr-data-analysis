@@ -11,7 +11,7 @@ export type DiagramMode = "sankey" | "timeline";
 
 const MIN_DIAGRAM_WIDTH = 560;
 const SVG_FONT_FAMILY =
-  'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+  '"Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 
 const NODE_COLORS: Record<
   RebalanceFlowNode["kind"],
@@ -172,9 +172,9 @@ function ExposureBox({
   return (
     <>
       <rect x={x} y={y} width={w} height={44} rx="8" fill="#f8fafc" stroke={stroke} strokeWidth="1" />
-      <text x={x + 12} y={y + 17} fontSize="11.5" fontWeight="600" fill="#64748b">{label}</text>
-      <text x={x + 12} y={y + 34} fontSize="13" fontWeight="700" fill="#1e293b">{value}</text>
-      <text x={x + w - 12} y={y + 33} textAnchor="end" fontSize="12" fontWeight="700" fill={rightFill}>
+      <text x={x + 12} y={y + 17} fontSize="12" fontWeight="600" fill="#64748b">{label}</text>
+      <text x={x + 12} y={y + 34} fontSize="14" fontWeight="600" fill="#1e293b">{value}</text>
+      <text x={x + w - 12} y={y + 33} textAnchor="end" fontSize="12" fontWeight="600" fill={rightFill}>
         {rightText}
       </text>
     </>
@@ -200,7 +200,7 @@ function ExposureBanner({ width, y, result }: { width: number; y: number; result
         rightText={hasNav ? `杠杆 ${lev2(result.beforeLeverage)}（${pct1(result.beforeNavWeightPercent)}）` : "未同步 NAV"}
         rightFill="#334155"
       />
-      <text x={padX + boxW + arrowGap / 2} y={y + 27} textAnchor="middle" fontSize="15" fontWeight="700" fill="#94a3b8">
+      <text x={padX + boxW + arrowGap / 2} y={y + 27} textAnchor="middle" fontSize="14" fontWeight="600" fill="#94a3b8">
         →
       </text>
       <ExposureBox
@@ -256,6 +256,7 @@ function DiagramShell({
       xmlns="http://www.w3.org/2000/svg"
       style={{
         fontFamily: SVG_FONT_FAMILY,
+        fontVariantNumeric: "tabular-nums",
         width: `max(${zoomPercent}%, ${MIN_DIAGRAM_WIDTH * zoomPercent / 100}px)`,
       }}
       role="img"
@@ -263,10 +264,10 @@ function DiagramShell({
     >
       {defs}
       <rect x="0" y="0" width={width} height={height} rx="12" fill="#ffffff" />
-      <text x="20" y="24" fontSize="13.5" fontWeight="700" fill="#1f2937">{title}</text>
-      <text x="20" y="40" fontSize="11.5" fill="#64748b">{subtitle}</text>
+      <text x="20" y="24" fontSize="14" fontWeight="600" fill="#1f2937">{title}</text>
+      <text x="20" y="40" fontSize="12" fill="#64748b">{subtitle}</text>
       {rightTag && (
-        <text x={width - 20} y="24" textAnchor="end" fontSize="11" fontWeight="600" fill="#94a3b8">
+        <text x={width - 20} y="24" textAnchor="end" fontSize="12" fontWeight="600" fill="#94a3b8">
           {rightTag}
         </text>
       )}
@@ -312,18 +313,18 @@ function FlowCard({ item, x, cardW, side }: { item: PositionedNode; x: number; c
     <g>
       <rect x={x} y={item.y} width={cardW} height={item.height} rx="8" fill={colors.fill} stroke={colors.stroke} strokeWidth="1" />
       <rect x={isLeft ? x : x + cardW - 4} y={item.y} width="4" height={item.height} rx="2" fill={colors.accent} />
-      <text x={textX} y={item.y + (isTrade ? 20 : 27)} fontSize="13" fontWeight="700" fill="#1f2937">{title}</text>
-      <text x={rightEdge} y={item.y + (isTrade ? 20 : 27)} textAnchor="end" fontSize="13" fontWeight="700" fill={colors.accent}>
+      <text x={textX} y={item.y + (isTrade ? 20 : 27)} fontSize="14" fontWeight="600" fill="#1f2937">{title}</text>
+      <text x={rightEdge} y={item.y + (isTrade ? 20 : 27)} textAnchor="end" fontSize="14" fontWeight="600" fill={colors.accent}>
         {isLeft ? `+${money2(node.amount)}` : money2(node.amount)}
       </text>
-      <text x={textX} y={item.y + (isTrade ? 38 : 46)} fontSize="11.5" fill="#475569">{subtitle}</text>
+      <text x={textX} y={item.y + (isTrade ? 38 : 46)} fontSize="12" fill="#475569">{subtitle}</text>
       {rec && (
-        <text x={textX} y={item.y + 54} fontSize="11" fontWeight="600" fill={rec.color}>
+        <text x={textX} y={item.y + 54} fontSize="12" fontWeight="600" fill={rec.color}>
           {truncateText(rec.text, nav ? 30 : 44)}
         </text>
       )}
       {nav && (
-        <text x={rightEdge} y={item.y + 54} textAnchor="end" fontSize="11" fontWeight="600" fill="#475569">
+        <text x={rightEdge} y={item.y + 54} textAnchor="end" fontSize="12" fontWeight="600" fill="#475569">
           {nav}
         </text>
       )}
@@ -417,13 +418,13 @@ function SankeySvg({
         stroke="#0a63b8"
         strokeWidth="1.2"
       />
-      <text x={poolX + poolW / 2} y={poolTopY + poolHeight / 2 - 11} textAnchor="middle" fontSize="11.5" fontWeight="600" fill="#0a63b8">
+      <text x={poolX + poolW / 2} y={poolTopY + poolHeight / 2 - 11} textAnchor="middle" fontSize="12" fontWeight="600" fill="#0a63b8">
         调仓资金池
       </text>
-      <text x={poolX + poolW / 2} y={poolTopY + poolHeight / 2 + 8} textAnchor="middle" fontSize="13" fontWeight="700" fill="#1e293b">
+      <text x={poolX + poolW / 2} y={poolTopY + poolHeight / 2 + 8} textAnchor="middle" fontSize="14" fontWeight="600" fill="#1e293b">
         {money2(result.totalFlowVolume)}
       </text>
-      <text x={poolX + poolW / 2} y={poolTopY + poolHeight / 2 + 23} textAnchor="middle" fontSize="11" fill="#64748b">
+      <text x={poolX + poolW / 2} y={poolTopY + poolHeight / 2 + 23} textAnchor="middle" fontSize="12" fill="#64748b">
         {result.validStepCount} 步有效操作
       </text>
 
@@ -497,23 +498,23 @@ function TimelineSvg({
             )}
             <rect x={x} y={y} width={cardW} height={cardH} rx="8" fill={colors.fill} stroke={colors.stroke} strokeWidth="1" />
             <rect x={x + 10} y={y + 10} width="44" height="18" rx="9" fill={colors.accent} />
-            <text x={x + 32} y={y + 22.5} textAnchor="middle" fontSize="11" fontWeight="700" fill="#ffffff">
+            <text x={x + 32} y={y + 22.5} textAnchor="middle" fontSize="12" fontWeight="600" fill="#ffffff">
               Step {idx + 1}
             </text>
-            <text x={x + 60} y={y + 23} fontSize="12.5" fontWeight="700" fill="#1f2937">
+            <text x={x + 60} y={y + 23} fontSize="12" fontWeight="600" fill="#1f2937">
               {truncateText(`${isSell ? "卖" : "买"} ${step.symbol}`, 12)}
             </text>
-            <text x={x + cardW - 10} y={y + 23} textAnchor="end" fontSize="12" fontWeight="700" fill={colors.accent}>
+            <text x={x + cardW - 10} y={y + 23} textAnchor="end" fontSize="12" fontWeight="600" fill={colors.accent}>
               {signedMoney2(step.cashFlow)}
             </text>
-            <text x={x + 10} y={y + 47} fontSize="11.5" fill="#334155">
+            <text x={x + 10} y={y + 47} fontSize="12" fill="#334155">
               数量 {qty2(absQty)} 股 · 计划价 {money2(step.price)}
             </text>
-            <text x={x + 10} y={y + 66} fontSize="11.5" fontWeight="600" fill="#1e293b">
+            <text x={x + 10} y={y + 66} fontSize="12" fontWeight="600" fill="#1e293b">
               {truncateText(`摊薄：${unitCostTransition(step.beforeUnitCost, step.afterUnitCost)}`, 38)}
             </text>
             <line x1={x + 10} y1={y + 77} x2={x + cardW - 10} y2={y + 77} stroke="#e2e8f0" strokeWidth="1" />
-            <text x={x + 10} y={y + 93} fontSize="11.5" fontWeight="600" fill={poolNeg ? "#b91c1c" : "#15803d"}>
+            <text x={x + 10} y={y + 93} fontSize="12" fontWeight="600" fill={poolNeg ? "#b91c1c" : "#15803d"}>
               步后资金池：{money2(step.cashPoolAfter)}{poolNeg ? "（缺口）" : ""}
             </text>
           </g>

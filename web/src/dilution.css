@@ -7,16 +7,17 @@
   padding: 0;
 }
 .sim-open {
+  letter-spacing: normal;
   margin-inline-start: 8px;
   padding: 3px 8px;
   border-radius: 6px;
   background: rgba(var(--accent-rgb), 0.1);
-  font-size: 12px;
+  font: var(--text-caption-strong);
 }
 .sim-open:hover, :where(.sim-workspace button:not(.btn):hover), button.zc-delta:hover { text-decoration: underline; }
 
 .zc-cell { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
-.zc-delta { border: 0; font-family: inherit; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 999px; line-height: 1.4; }
+.zc-delta { border: 0; font: var(--text-caption-strong); font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 999px; }
 button.zc-delta { cursor: pointer; }
 .zc-sell { background: rgba(var(--accent-rgb), 0.1); color: var(--accent); }
 .zc-buy { background: rgba(36, 138, 61, 0.12); color: var(--pos); }
@@ -88,7 +89,7 @@ body:has(.sim-modal[open]:not([data-closing])) { overflow: hidden; }
 .bento-mode-row { margin-block-end: 16px; }
 
 .sim-picker { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; max-inline-size: 100%; }
-.sim-picker h2 { margin: 0; font-size: 17px; font-weight: 700; color: var(--heading); }
+.sim-picker h2 { margin: 0; color: var(--heading); }
 .sim-picker select {
   min-inline-size: 96px;
   max-inline-size: 100%;
@@ -98,14 +99,12 @@ body:has(.sim-modal[open]:not([data-closing])) { overflow: hidden; }
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.96);
   color: var(--heading);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 700;
+  font: var(--text-body);
   box-shadow: 0 2px 8px -4px rgba(15, 35, 66, 0.12);
   outline-color: var(--accent);
 }
-.sim-close { min-height: 32px; padding: 4px 12px; border-radius: 999px; font-size: 12px; }
-.sim-meta { font-size: 12px; color: var(--muted); }
+.sim-close { min-height: 32px; padding: 4px 12px; border-radius: 999px; font: var(--text-caption-strong); }
+.sim-meta { font: var(--text-caption); color: var(--muted); }
 
 .bento-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .bento-chips span {
@@ -114,10 +113,10 @@ body:has(.sim-modal[open]:not([data-closing])) { overflow: hidden; }
   background: rgba(255, 255, 255, 0.85);
   border: 1px solid rgba(255, 255, 255, 0.9);
   box-shadow: 0 2px 6px -3px rgba(15, 35, 66, 0.08);
-  font-size: 12px;
+  font: var(--text-caption);
   color: var(--muted);
 }
-.bento-chips b { margin-inline-start: 4px; color: var(--ink); font-weight: 700; }
+.bento-chips b { font-variant-numeric: tabular-nums; margin-inline-start: 4px; color: var(--ink); font-weight: var(--fw-semibold); }
 .bento-chips .bento-accent { color: var(--accent); }
 
 .sim-toggle {
@@ -138,8 +137,7 @@ body:has(.sim-modal[open]:not([data-closing])) { overflow: hidden; }
   padding: 6px 14px;
   border-radius: 999px;
   color: var(--muted);
-  font-weight: 600;
-  font-size: 12px;
+  font: var(--text-caption-strong);
   text-decoration: none;
   transition: background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
 }
@@ -174,9 +172,9 @@ body:has(.sim-modal[open]:not([data-closing])) { overflow: hidden; }
   min-inline-size: 0;
 }
 .bento-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-end: 10px; }
-.bento-card-head h3 { font-size: 13px; font-weight: 700; color: var(--heading); margin: 0; }
-.bento-card-head small { font-size: 11px; color: var(--muted); }
-.bento-tag { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: rgba(var(--accent-rgb), 0.08); color: var(--accent); }
+.bento-card-head h3 { color: var(--heading); margin: 0; }
+.bento-card-head small { font: var(--text-caption); font-variant-numeric: tabular-nums; color: var(--muted); }
+.bento-tag { font: var(--text-caption-strong); font-variant-numeric: tabular-nums; padding: 2px 8px; border-radius: 999px; background: rgba(var(--accent-rgb), 0.08); color: var(--accent); }
 
 /* 三联 Bento KPI 卡片 */
 .bento-kpi-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
@@ -189,25 +187,25 @@ body:has(.sim-modal[open]:not([data-closing])) { overflow: hidden; }
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
-.bento-hero span, .bento-kpi span { font-size: 12px; }
-.bento-hero strong, .bento-kpi strong { line-height: 1.2; }
+.bento-hero span, .bento-kpi span { font: var(--text-caption-strong); }
+.bento-hero strong, .bento-kpi strong { font: var(--text-display); font-variant-numeric: tabular-nums; }
 .bento-hero em, .bento-kpi em {
   font-style: normal;
   align-self: flex-start;
   margin-block-start: 2px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
+  font: var(--text-caption-strong);
+  font-variant-numeric: tabular-nums;
 }
 .bento-hero { background: linear-gradient(135deg, var(--accent) 0%, #0b4a8c 100%); color: #fff; box-shadow: 0 12px 24px -14px rgba(var(--accent-rgb), 0.58); }
 .bento-hero span { color: rgba(255, 255, 255, 0.8); }
-.bento-hero strong { font-size: 22px; color: #fff; }
+.bento-hero strong { color: #fff; }
 .bento-hero em { background: rgba(255, 255, 255, 0.16); color: rgba(255, 255, 255, 0.94); }
 
 .bento-kpi { background: rgba(255, 255, 255, 0.94); border: 1px solid rgba(255, 255, 255, 0.9); box-shadow: 0 4px 16px -6px rgba(15, 35, 66, 0.08); }
 .bento-kpi span { color: var(--muted); }
-.bento-kpi strong { font-size: 21px; color: var(--heading); }
+.bento-kpi strong { color: var(--heading); }
 .bento-kpi strong.pos { color: var(--pos); }
 .bento-pill-accent { background: rgba(var(--accent-rgb), 0.1); color: var(--accent); }
 .bento-pill-pos { background: rgba(36, 138, 61, 0.12); color: var(--pos); }
@@ -220,10 +218,10 @@ body:has(.sim-modal[open]:not([data-closing])) { overflow: hidden; }
 .bento-chart-stack { display: flex; flex-direction: column; gap: 10px; }
 
 .sim-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 0 12px; padding: 3px; gap: 3px; background: var(--bg); border-radius: 999px; }
-.sim-modes button { color: #465268; padding: 6px 0; border-radius: 999px; font-weight: 600; font-size: 12px; }
+.sim-modes button { color: #465268; padding: 6px 0; border-radius: 999px; font: var(--text-caption-strong); }
 .sim-modes button[aria-pressed="true"] { background: #fff; color: var(--accent); box-shadow: 0 1px 4px #14223022; }
 
-.sim-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.sim-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; font: var(--text-caption); color: var(--muted); overflow-wrap: anywhere; }
 .sim-fields input, .sim-fields select {
   margin-block-start: 4px;
   width: 100%;
@@ -233,8 +231,7 @@ body:has(.sim-modal[open]:not([data-closing])) { overflow: hidden; }
   border-radius: 12px;
   color: var(--ink);
   padding: 0 10px;
-  font-size: 13px;
-  font-weight: 600;
+  font: var(--text-body); font-variant-numeric: tabular-nums;
   outline-color: var(--accent);
 }
 .sim-fields input:focus, .sim-fields select:focus { background: #fff; }
@@ -244,8 +241,7 @@ body:has(.sim-modal[open]:not([data-closing])) { overflow: hidden; }
   border-radius: 12px;
   background: rgba(var(--accent-rgb), 0.1);
   color: var(--accent);
-  font-weight: 600;
-  font-size: 12px;
+  font: var(--text-caption-strong);
   box-shadow: none;
 }
 .sim-fill:disabled { color: var(--muted); cursor: default; }
@@ -258,27 +254,29 @@ body:has(.sim-modal[open]:not([data-closing])) { overflow: hidden; }
   margin-block-start: 10px;
   padding-block-start: 10px;
   border-block-start: 1px solid rgba(0, 0, 0, 0.05);
-  font-size: 12px;
+  font: var(--text-caption); font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
-.sim-quick-row button { font-weight: 600; font-size: 12px; }
-.sim-hint { margin: 8px 0 0; font-size: 11px; color: #526074; line-height: 1.5; }
-.sim-alert { background: var(--warn-bg); color: var(--warn-ink); padding: 10px 14px; border-radius: 14px; font-size: 12px; margin: 0; }
+.sim-quick-row button { font: var(--text-caption-strong); }
+.sim-hint { margin: 8px 0 0; font: var(--text-caption); color: #526074; }
+.sim-alert { background: var(--warn-bg); color: var(--warn-ink); padding: 10px 14px; border-radius: 14px; font: var(--text-caption); margin: 0; }
 .sim-risk-note { margin: 0; }
 
-.tight-table th, .tight-table td { padding: 7px 10px; font-size: 12.5px; text-align: right; }
-.tight-table th { background: transparent; border-bottom: 1px solid rgba(0, 0, 0, 0.08); font-size: 11.5px; }
+.tight-table th, .tight-table td { padding-inline: 10px; }
+.tight-table td { padding-block: 11px; }
+.tight-table td.muted:first-child { font: var(--text-body); letter-spacing: normal; }
+.tight-table td button { font: inherit; letter-spacing: inherit; }
 .tight-table tr > :first-child { text-align: left; }
-.sim-current { background: rgba(var(--accent-rgb), 0.07); color: var(--accent); font-weight: 600; }
-.bento-cur-pill { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 600; }
+.sim-current { background: rgba(var(--accent-rgb), 0.07); color: var(--accent); font-weight: var(--fw-semibold); }
+.bento-cur-pill { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: #fff; font: var(--text-caption-strong); font-variant-numeric: tabular-nums; }
 
-.sim-chart { display: grid; grid-template-columns: auto 1fr; gap: 6px; font-size: 11px; color: var(--muted); }
+.sim-chart { display: grid; grid-template-columns: auto 1fr; gap: 6px; font: var(--text-caption); font-variant-numeric: tabular-nums; color: var(--muted); }
 .sim-chart div { display: flex; flex-direction: column; justify-content: space-between; }
 .sim-chart svg { display: block; width: 100%; height: 94px; min-inline-size: 0; }
 .sim-chart footer { grid-column: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .sim-chart b { color: var(--accent); }
 
-.batch-table { margin-block-start: 10px; }
+.sim-hint + .table-wrap { margin-block-start: 10px; }
 .batch-table input {
   border: 1px solid #dbe2ec;
   border-radius: 8px;
@@ -289,7 +287,7 @@ body:has(.sim-modal[open]:not([data-closing])) { overflow: hidden; }
   outline-color: var(--accent);
   background: #f8fafc;
 }
-.batch-table span { display: block; font-size: 11px; color: var(--muted); }
+.batch-table span { display: block; font: var(--text-caption-strong); font-variant-numeric: tabular-nums; color: var(--muted); }
 
 @container sim-workspace (inline-size < 640px) {
   .bento-kpi-row, .sim-fields { grid-template-columns: minmax(0, 1fr); }
