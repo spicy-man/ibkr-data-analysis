@@ -314,6 +314,14 @@ export interface SymbolLedgerEvent {
   readonly notes: string;
 }
 
+/** One local read-only snapshot. Never mix its events with working database reads. */
+export interface RecoveryDashboard extends PortfolioSummary {
+  readonly recovery: {
+    readonly calendar: readonly DailyCalendarEntry[];
+    readonly ledgers: readonly { underlyingConid: string; events: readonly SymbolLedgerEvent[] }[];
+  };
+}
+
 export interface SimulationRequest {
   readonly kind: "single" | "batches";
   readonly version: string;

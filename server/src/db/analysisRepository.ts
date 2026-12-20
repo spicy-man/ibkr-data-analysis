@@ -1,5 +1,5 @@
 import type {
-  PortfolioSummary, Reconciliation, ImportIntegrity, CashTransactionRecord, ImportPreview, ImportRecord, ImportSourceType,
+  RecoveryDashboard, Reconciliation, ImportIntegrity, CashTransactionRecord, ImportPreview, ImportRecord, ImportSourceType,
   ImportSummary, PositionSnapshot, TradeRecord,
 } from "../../../shared/src/types.ts";
 
@@ -16,7 +16,7 @@ export interface ActivitySnapshot {
 // One instance per authorized ledger. Adapters must read a consistent snapshot,
 // isolate settings and deduplication, and commit each import atomically.
 export interface AnalysisRepository {
-  previewRecovery?(defaultCutoff: string | null): Result<PortfolioSummary>;
+  previewRecovery?(defaultCutoff: string | null, override?: string | null): Result<RecoveryDashboard>;
   reconcile?(defaultCutoff: string | null, confirm?: string): Result<Reconciliation>;
   readActivity(sinceDate?: string, includePositions?: boolean): Result<ActivitySnapshot>;
   deleteImport?(importId: number, sha256: string): Result<boolean>;

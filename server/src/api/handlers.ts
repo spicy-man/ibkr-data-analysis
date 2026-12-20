@@ -3,7 +3,7 @@ import fs from "node:fs";
 import type { AppConfig } from "../config.ts";
 import { isValidIsoDate } from "../config.ts";
 import type { AnalysisRepository } from "../db/analysisRepository.ts";
-import { buildDailyCalendar, buildSymbolLedger } from "../engine/calendarLedger.ts";
+import { calendarBySnapshot, buildSymbolLedger } from "../engine/calendarLedger.ts";
 import { canSimulate, type SimulationRequest, type PortfolioSummary } from "../../../shared/src/types.ts";
 import { summarizeActivity } from "../engine/costBasis.ts";
 import { FlexParseError } from "../parser/flexXml.ts";
@@ -89,7 +89,9 @@ async function resolveCutoffDate(
   ctx: ApiContext,
   override: string | undefined,
 ): Promise<{ cutoffDate: string | null; error?: ApiResult }> {
-  if (override !== undefined && override !== "") {
+  // An explicit empty query clears the cutoff for this read only.
+  if (override === "") return { cutoffDate: null };
+  if (override !== undefined) {
     if (!isValidIsoDate(override)) {
       return {
         cutoffDate: null,
@@ -177,13 +179,9 @@ export async function handleGetCalendar(ctx: ApiContext, cutoffOverride?: string
 
   const effectiveCutoff = cutoffDate || null;
   const data = await ctx.repo.readActivity(effectiveCutoff ?? undefined);
-  const { trades, cash, integrity } = data;
+  const { integrity } = data;
   const version = integrity?.version ?? "";
-  const included = (account: string, date: string) => date <= (integrity?.snapshotDates[account] ?? "");
-  const entries = buildDailyCalendar(trades.filter(t => included(t.accountId, t.tradeDate)),
-    cash.filter(c => included(c.accountId, c.reportDate)), effectiveCutoff);
-  const excluded = buildDailyCalendar(trades.filter(t => !included(t.accountId, t.tradeDate)),
-    cash.filter(c => !included(c.accountId, c.reportDate)), effectiveCutoff);
+  const { entries, excluded } = calendarBySnapshot(data, effectiveCutoff);
   return { status: 200, body: { cutoffDate: effectiveCutoff, entries, excluded, version, integrity } };
 }
 
