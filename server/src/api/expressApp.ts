@@ -67,6 +67,20 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
     sendResult(res, await handleGetPortfolio(ctx, queryCutoff(req)));
   });
 
+  app.post("/api/reconciliation", async (req, res) => {
+    const confirm = req.body?.confirm;
+    if (!ctx.repo.reconcile || !req.is("application/json") ||
+        (confirm !== undefined && (typeof confirm !== "string" || !/^[a-f0-9]{64}$/.test(confirm)))) {
+      res.status(400).json({ error: "核对请求无效" });
+      return;
+    }
+    try {
+      res.json(await ctx.repo.reconcile(ctx.config.defaultCutoffDate, confirm));
+    } catch {
+      res.status(409).json({ error: "核对未通过，请检查归档完整性、差异和当前版本后重新核对" });
+    }
+  });
+
   app.post("/api/simulation-basis", async (req, res) => {
     sendResult(res, await handleSimulationBasis(ctx, req.body));
   });

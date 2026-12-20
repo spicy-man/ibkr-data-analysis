@@ -1,3 +1,4 @@
+import { ActionDetail } from "./ReconciliationPanel";
 import { CalculationInfo } from "./CalculationInfo";
 import { useState } from "react";
 import type { ImportCalendarDay, ImportPositionDiffItem, PendingImportPreview } from "../../shared/src/types";
@@ -128,6 +129,8 @@ function PreviewBody({ item, remaining }: { item: PendingImportPreview; remainin
           </div>
         )}
 
+        {!!p.actions?.length && <strong>公司行动 · 仅供人工复核</strong>}
+        {p.actions?.map((a,i) => <ActionDetail key={i} action={a} />)}
         {p.sections.map((s, index) => <div className="muted" key={index}>
           {s.accountId} · {s.section} · {({ missing: "未提供", empty: "明确为空", invalid: "待核", complete: "有效" })[s.status]}
           {s.snapshotDate && " · " + s.snapshotDate} · 解析 {s.accepted} · 隔离 {s.isolated}

@@ -1,4 +1,5 @@
 import type { ActivitySnapshot, AnalysisRepository } from "./analysisRepository.ts";
+import { reconcile, type StoredEvidence } from "../engine/reconciliation.ts";
 import { assessCoverage, type Evidence } from "../engine/coverage.ts";
 import { summarizeActivity } from "../engine/costBasis.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -388,6 +389,7 @@ export class SQLiteRepository implements AnalysisRepository {
     return {
       sha256: report.sha256,
       alreadyImported,
+      actions: report.actions,
       sections: report.sections,
       sameDayChanges,
       revision: this.#revision(),
@@ -686,6 +688,51 @@ export class SQLiteRepository implements AnalysisRepository {
     } catch (err) {
       this.#db.exec("ROLLBACK");
       throw err;
+    }
+  }
+
+  reconcile(defaultCutoff: string | null, confirm?: string) {
+    this.#db.exec(confirm ? "BEGIN IMMEDIATE" : "BEGIN");
+    try {
+      const cutoff = (this.getSetting("cutoff_date") ?? defaultCutoff) || null;
+      const summary = summarizeActivity(this.#activity(cutoff ?? undefined), cutoff);
+      const archives = this.listImports().reverse().map(item => {
+        const importId = item.importId;
+        const overwrite = this.getSetting("import_overwrite:" + importId) === "1";
+        return { importId, report: this.#readArchive(item), overwrite,
+          replaceSnapshot: overwrite || this.getSetting("legacy_snapshot:" + importId) === "1" };
+      });
+      const snapshots: StoredEvidence["snapshots"] = new Map();
+      for (const r of this.#db.prepare("SELECT * FROM snapshot_dates").all()) {
+        const id = String(r.account_id), day = String(r.snapshot_date);
+        if (!snapshots.has(id)) snapshots.set(id, new Map());
+        const positions = new Map(this.#positions(id, day).map(p => [p.conid, p]));
+        snapshots.get(id)!.set(day, { positions, importId: Number(r.import_id) });
+      }
+      const versions = (sql: string) => new Map(this.#db.prepare(sql).all().map(r => [String(r.id), Number(r.import_id)]));
+      const tradeIds = versions("SELECT trade_id AS id, import_id FROM trades");
+      const cashIds = versions("SELECT transaction_id AS id, import_id FROM cash_transactions");
+      const trades = this.listTrades().map(t => ({ ...t, importId: tradeIds.get(this.#key(t.accountId,t.tradeId))! }));
+      const cash = this.listCashTransactions().map(c => ({ ...c, importId: cashIds.get(this.#key(c.accountId,c.transactionId))! }));
+      const warnings = new Map(this.#db.prepare("SELECT import_id, warnings FROM report_state").all()
+        .map(r => [Number(r.import_id), JSON.parse(String(r.warnings)) as ParsedFlexReport["warnings"]]));
+      const result = reconcile(archives, { snapshots, trades, cash, warnings }, summary);
+      const inconsistent = this.#db.prepare(`SELECT 1 FROM position_snapshots p
+        LEFT JOIN snapshot_dates s USING(account_id, snapshot_date)
+        WHERE s.import_id IS NULL OR p.import_id <> s.import_id LIMIT 1`).get();
+      if (inconsistent) result.issues.push("持仓明细与快照版本不一致");
+      const fingerprint = createHash("sha256").update(JSON.stringify(result)).digest("hex");
+      const valid = !!result.lines.length && !result.issues.length && result.lines.every(l => l.difference === "0");
+      if (confirm !== undefined) {
+        if (!valid || fingerprint !== confirm) throw new Error("核对未通过");
+        this.setSetting("verified_reconciliation", fingerprint);
+      }
+      const verified = valid && this.getSetting("verified_reconciliation") === fingerprint;
+      this.#db.exec("COMMIT");
+      return { ...result, fingerprint, verified };
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
     }
   }
 

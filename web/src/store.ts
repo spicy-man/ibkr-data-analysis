@@ -8,6 +8,7 @@ import type {
   ImportPreview,
   PendingImportPreview,
   PortfolioSummary,
+  Reconciliation,
   SymbolLedgerEvent,
 } from "../../shared/src/types.js";
 
@@ -108,6 +109,11 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const dashboardStore = {
+  reconcile(confirm?: string) {
+    return fetchJson<Reconciliation>("/api/reconciliation", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm }),
+    });
+  },
   subscribe(listener: () => void): () => void {
     listeners.add(listener);
     return () => {

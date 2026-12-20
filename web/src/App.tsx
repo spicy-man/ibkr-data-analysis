@@ -1,3 +1,4 @@
+import { ReconciliationPanel } from "./ReconciliationPanel";
 import { canSimulate } from "../../shared/src/types";
 import { formatDecimal, parseDecimal } from "../../server/src/money";
 import { CalculationInfo, statusName } from "./CalculationInfo";
@@ -240,6 +241,7 @@ export function App({ ledgers, selected, selectLedger }: {
       )}
 
       {portfolio && <CalculationInfo summary={portfolio} />}
+      {portfolio && <ReconciliationPanel key={portfolio.version} summary={portfolio} />}
       {portfolio && (
         <section className="kpi-grid">
           <div className="kpi-card">
