@@ -16,7 +16,16 @@ interface ColumnDef {
   id: ColumnId;
   label: string;
   align?: "left" | "center" | "right";
+  highlight?: boolean;
   cell: (row: MergedPositionRow, openSim: (conid: string, mode?: SimMode) => void) => { className?: string; node: ReactNode };
+}
+
+function ledgerCategoryBadge(category: string, description: string): string {
+  const desc = description.trim().toUpperCase();
+  if (desc.startsWith("BUY ") || desc === "BUY") return "badge badge-buy";
+  if (desc.startsWith("SELL ") || desc === "SELL") return "badge badge-sell";
+  if (category === "OPT") return "badge badge-opt";
+  return "badge badge-neutral";
 }
 
 const netDividendOf = (row: MergedPositionRow) => String(Number(row.dividends) + Number(row.withholdingTax));
@@ -106,8 +115,9 @@ const COLUMNS: readonly ColumnDef[] = [
   {
     id: "dilutedUnit",
     label: "真实摊薄单价",
+    highlight: true,
     cell: (row, openSim) => ({
-      className: pnlClassName(row.dilutedUnitCost),
+      className: "col-highlight",
       node: (
         <>
           <strong>{formatMoney(row.dilutedUnitCost)}</strong>
@@ -131,7 +141,7 @@ const COLUMNS: readonly ColumnDef[] = [
   {
     id: "navWeight",
     label: "占净清算",
-    cell: row => ({ className: row.navWeightPercent === null ? "muted" : undefined, node: formatPercent(row.navWeightPercent) }),
+    cell: row => ({ className: row.navWeightPercent === null ? "muted" : "nav-weight-cell", node: formatPercent(row.navWeightPercent) }),
   },
   { id: "bookCost", label: "IBKR 账面成本", cell: row => ({ node: formatMoney(row.bookCostTotal) }) },
   { id: "marketValue", label: "市值", cell: row => ({ node: formatMoney(row.marketValue) }) },
@@ -280,7 +290,7 @@ function PositionTable({
                   <th
                     key={column.id}
                     scope="col"
-                    className={`draggable-th${alignCls}${isSticky ? " sticky-col" : ""}${dragging === column.id ? " dragging" : ""}`}
+                    className={`draggable-th${alignCls}${column.highlight ? " col-highlight" : ""}${isSticky ? " sticky-col" : ""}${dragging === column.id ? " dragging" : ""}`}
                     draggable
                     onDragStart={() => setDragging(column.id)}
                     onDragEnd={() => setDragging(null)}
@@ -703,7 +713,7 @@ export function App({
                         {state.ledgerEvents.map(ev => (
                           <tr key={JSON.stringify([ev.accountId, ev.source, ev.eventId])}>
                             <td className="left table-number">{ev.eventDate}<div className="table-note">{ev.accountId}</div></td>
-                            <td className="left">{ev.category}</td>
+                            <td className="left"><span className={ledgerCategoryBadge(ev.category, ev.description)}>{ev.category}</span></td>
                             <td className="left desc-cell">
                               <span className="symbol-cell">{ev.symbol}</span> <span className="table-note">{ev.description}</span>
                               {ev.notes && <span className="badge">{ev.notes}</span>}
