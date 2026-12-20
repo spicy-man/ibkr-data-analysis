@@ -167,12 +167,12 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
 
   const kpis = [
     {
-      label: "总仓位（前 → 后）",
+      label: "调仓后总仓位",
       value: money2(planResult.totalAfterMarketValue),
-      sub: `原 ${money2(planResult.totalBeforeMarketValue)}（${signedMoney2(planResult.marketValueDelta)}）`,
+      sub: `调仓前 ${money2(planResult.totalBeforeMarketValue)}（${signedMoney2(planResult.marketValueDelta)}）`,
     },
     {
-      label: "总杠杆率（前 → 后）",
+      label: "总杠杆率",
       valueClass: levClass,
       value: planResult.beforeLeverage !== null ? `${lev2(planResult.beforeLeverage)} → ${lev2(planResult.afterLeverage)}` : "--",
       sub:
@@ -181,15 +181,20 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
           : "请先同步 NAV 以计算杠杆率",
     },
     {
-      label: "卖出净释放 / 买入投入",
+      label: "卖出净释放",
       valueClass: "pos",
       value: money2(planResult.cash.totalReleased),
       sub: `买入 ${money2(planResult.cash.totalDeployed)} · 佣金 ${money2(planResult.cash.totalFees)}`,
     },
     {
+      label: "调仓后摊薄总成本",
+      value: money2(planResult.totalAfterDilutedCost),
+      sub: `调仓前 ${money2(planResult.totalBeforeDilutedCost)}（${signedMoney2(planResult.totalAfterDilutedCost - planResult.totalBeforeDilutedCost)}）`,
+    },
+    {
       label: endingCashNeg ? "资金池净缺口" : "调仓后现金结余",
       valueClass: endingCashNeg ? "neg" : "pos",
-      cardClass: endingCashNeg ? "kpi-card-warn" : "",
+      cardClass: endingCashNeg ? "is-deficit" : "",
       value: signedMoney2(planResult.cash.endingCash),
       sub: endingCashNeg
         ? "需补充资金或增加卖出释放"
@@ -200,14 +205,9 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
     {
       label: "过程峰值资金缺口",
       valueClass: planResult.cash.peakDeficit > ZERO ? "neg" : "",
-      cardClass: planResult.cash.peakDeficit > ZERO ? "kpi-card-warn" : "",
+      cardClass: planResult.cash.peakDeficit > ZERO ? "is-peak" : "",
       value: planResult.cash.peakDeficit > ZERO ? `-${money2(planResult.cash.peakDeficit)}` : "$0.00",
       sub: planResult.cash.peakDeficit > ZERO ? "先买后卖存在临时垫资需求" : "全程现金流为正，无需垫资",
-    },
-    {
-      label: "组合摊薄总成本变化",
-      value: money2(planResult.totalAfterDilutedCost),
-      sub: `调仓前 ${money2(planResult.totalBeforeDilutedCost)}（${signedMoney2(planResult.totalAfterDilutedCost - planResult.totalBeforeDilutedCost)}）`,
     },
   ];
 
@@ -469,9 +469,9 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
         planName={activePlan.name}
         result={planResult}
         aside={
-          <div className="rebal-kpi-grid rebal-side-kpis" aria-label="调仓关键指标">
+          <div className="rebal-side-kpis" aria-label="调仓关键指标">
             {kpis.map((k) => (
-              <div key={k.label} className={`kpi-card rebal-side-kpi ${k.cardClass ?? ""}`}>
+              <div key={k.label} className={`rebal-side-kpi ${k.cardClass ?? ""}`}>
                 <div className="kpi-label">{k.label}</div>
                 <div className={`kpi-value ${k.valueClass ?? ""}`}>{k.value}</div>
                 <div className="kpi-sub">{k.sub}</div>

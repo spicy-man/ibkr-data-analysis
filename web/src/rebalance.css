@@ -68,31 +68,37 @@
 .rebal-diagram-controls { display: flex; flex-wrap: wrap; gap: 8px; }
 .rebal-diagram-controls { align-items: center; }
 
-/* 窄屏图下方 3x2；宽屏进入计划图右侧后为 1 列 x 6 行等高侧栏 */
-.rebal-kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-.rebal-side-kpi {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 12px 16px;
-  border-radius: 14px;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
-}
-.rebal-side-kpi:hover { transform: none; }
-.rebal-side-kpi .kpi-label { margin-bottom: 3px; }
-.rebal-side-kpi .kpi-value { font-size: 20px; }
-.rebal-side-kpi .kpi-sub { margin-top: 3px; }
-
 .rebal-diagram-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-  align-items: stretch;
+  gap: 12px;
 }
+.rebal-side-kpis {
+  display: grid;
+  grid-auto-rows: 1fr;
+  padding: 0 clamp(12px, 1cqi, 22px);
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.rebal-side-kpi {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding: 7px 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.rebal-side-kpi + .rebal-side-kpi { border-top: 1px solid var(--border); }
+.rebal-side-kpi .kpi-label { margin: 0; text-align: left; color: #475569; }
+.rebal-side-kpi .kpi-value { font-size: clamp(16px, 1.25cqi, 22px); letter-spacing: -0.025em; }
+.rebal-side-kpi .kpi-sub { grid-column: 1 / -1; margin: 0; color: #617188; }
+.rebal-side-kpi.is-deficit .kpi-value { color: #bd2436; }
+.rebal-side-kpi.is-peak .kpi-value { color: #a34b0b; }
+.rebal-diagram-body .rebal-empty-diagram { display: grid; place-items: center; }
 .rebal-steps-panel, .rebal-diagram-panel, .rebal-compare-panel { padding: 16px 18px; }
 .rebal-section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
 .rebal-section-head h2 { margin: 0; font-size: 16px; font-weight: 700; color: var(--heading); }
@@ -282,16 +288,15 @@
 
 .rebal-svg-wrap {
   display: flex;
-  align-items: center;
-  width: 100%;
+  flex-direction: column;
   min-width: 0;
+  padding-inline: clamp(0px, 14cqi - 130px, 12%);
   overflow-x: auto;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: #fff;
-  padding: 8px 10px;
 }
-.rebal-svg { display: block; flex: 0 0 auto; margin: 0 auto; max-width: none; height: auto; }
+.rebal-svg { display: block; flex: 0 0 auto; margin: auto; max-width: none; height: auto; }
 .rebal-row-touched td { background: rgba(var(--accent-rgb), 0.028); }
 
 /* 调仓前后对比表：单元格上下两行对比，7 列在 1080px 内零横滚 */
@@ -305,13 +310,9 @@
 .rebal-cell-sub { font-size: 11.5px; color: var(--muted); }
 .rebal-cell-delta { margin-left: 5px; font-weight: 600; }
 
-@container rebal (min-width: 1280px) {
+@container rebal (min-width: 996px) {
   .rebal-diagram-body.has-aside {
-    grid-template-columns: minmax(0, 1020px) minmax(360px, 1fr);
-  }
-  .rebal-diagram-body.has-aside .rebal-side-kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: repeat(3, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr) max(244px, 20%);
   }
 }
 @container rebal (min-width: 1400px) {
@@ -322,13 +323,11 @@
 }
 @container rebal (max-width: 860px) {
   .rebal-plan-left { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
-  .rebal-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @container rebal (max-width: 680px) {
   .rebal-step-list { grid-template-columns: minmax(0, 1fr); }
 }
 @container rebal (max-width: 560px) {
-  .rebal-kpi-grid,
   .rebal-step-primary,
   .rebal-step-metrics { grid-template-columns: minmax(0, 1fr); }
   .rebal-metric:nth-child(even) { text-align: left; }

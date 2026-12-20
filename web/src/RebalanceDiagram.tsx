@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import type {
   RebalanceFlowNode,
   RebalancePlanResult,
@@ -9,6 +9,7 @@ import { lev2, money2, pct1, qty2, signedLev2, signedMoney2 } from "./format";
 
 export type DiagramMode = "sankey" | "timeline";
 
+const MIN_DIAGRAM_WIDTH = 560;
 const SVG_FONT_FAMILY =
   'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 
@@ -171,7 +172,7 @@ function ExposureBox({
   return (
     <>
       <rect x={x} y={y} width={w} height={44} rx="8" fill="#f8fafc" stroke={stroke} strokeWidth="1" />
-      <text x={x + 12} y={y + 17} fontSize="10.5" fontWeight="600" fill="#64748b">{label}</text>
+      <text x={x + 12} y={y + 17} fontSize="11.5" fontWeight="600" fill="#64748b">{label}</text>
       <text x={x + 12} y={y + 34} fontSize="13" fontWeight="700" fill="#1e293b">{value}</text>
       <text x={x + w - 12} y={y + 33} textAnchor="end" fontSize="12" fontWeight="700" fill={rightFill}>
         {rightText}
@@ -253,16 +254,19 @@ function DiagramShell({
       height={height}
       viewBox={`0 0 ${width} ${height}`}
       xmlns="http://www.w3.org/2000/svg"
-      style={{ fontFamily: SVG_FONT_FAMILY, width: `${zoomPercent}%` }}
+      style={{
+        fontFamily: SVG_FONT_FAMILY,
+        width: `max(${zoomPercent}%, ${MIN_DIAGRAM_WIDTH * zoomPercent / 100}px)`,
+      }}
       role="img"
       aria-label={ariaLabel}
     >
       {defs}
       <rect x="0" y="0" width={width} height={height} rx="12" fill="#ffffff" />
       <text x="20" y="24" fontSize="13.5" fontWeight="700" fill="#1f2937">{title}</text>
-      <text x="20" y="40" fontSize="10.5" fill="#64748b">{subtitle}</text>
+      <text x="20" y="40" fontSize="11.5" fill="#64748b">{subtitle}</text>
       {rightTag && (
-        <text x={width - 20} y="24" textAnchor="end" fontSize="10" fontWeight="600" fill="#94a3b8">
+        <text x={width - 20} y="24" textAnchor="end" fontSize="11" fontWeight="600" fill="#94a3b8">
           {rightTag}
         </text>
       )}
@@ -308,11 +312,11 @@ function FlowCard({ item, x, cardW, side }: { item: PositionedNode; x: number; c
     <g>
       <rect x={x} y={item.y} width={cardW} height={item.height} rx="8" fill={colors.fill} stroke={colors.stroke} strokeWidth="1" />
       <rect x={isLeft ? x : x + cardW - 4} y={item.y} width="4" height={item.height} rx="2" fill={colors.accent} />
-      <text x={textX} y={item.y + 20} fontSize="13" fontWeight="700" fill="#1f2937">{title}</text>
-      <text x={rightEdge} y={item.y + 20} textAnchor="end" fontSize="13" fontWeight="700" fill={colors.accent}>
+      <text x={textX} y={item.y + (isTrade ? 20 : 27)} fontSize="13" fontWeight="700" fill="#1f2937">{title}</text>
+      <text x={rightEdge} y={item.y + (isTrade ? 20 : 27)} textAnchor="end" fontSize="13" fontWeight="700" fill={colors.accent}>
         {isLeft ? `+${money2(node.amount)}` : money2(node.amount)}
       </text>
-      <text x={textX} y={item.y + 38} fontSize="11.5" fill="#475569">{subtitle}</text>
+      <text x={textX} y={item.y + (isTrade ? 38 : 46)} fontSize="11.5" fill="#475569">{subtitle}</text>
       {rec && (
         <text x={textX} y={item.y + 54} fontSize="11" fontWeight="600" fill={rec.color}>
           {truncateText(rec.text, nav ? 30 : 44)}
@@ -328,17 +332,18 @@ function FlowCard({ item, x, cardW, side }: { item: PositionedNode; x: number; c
 }
 
 function SankeySvg({
+  width,
   planName,
   result,
   zoomPercent,
   svgRef,
 }: {
+  width: number;
   planName: string;
   result: RebalancePlanResult;
   zoomPercent: number;
   svgRef: React.RefObject<SVGSVGElement | null>;
 }) {
-  const width = 960;
   const cardH = 64;
   const gap = 10;
   const maxRows = Math.max(result.flowSources.length, result.flowTargets.length, 1);
@@ -347,8 +352,8 @@ function SankeySvg({
   const height = topBase + contentH + 18;
 
   const leftX = 20;
-  const cardW = 312;
-  const poolW = 128;
+  const cardW = Math.min(342, Math.round(width * 0.35));
+  const poolW = Math.min(128, Math.round(width * 0.15));
   const poolX = (width - poolW) / 2;
   const rightX = width - 20 - cardW;
   const colH = (n: number) => n * cardH + Math.max(0, n - 1) * gap;
@@ -412,13 +417,13 @@ function SankeySvg({
         stroke="#0a63b8"
         strokeWidth="1.2"
       />
-      <text x={poolX + poolW / 2} y={poolTopY + poolHeight / 2 - 11} textAnchor="middle" fontSize="10.5" fontWeight="600" fill="#0a63b8">
+      <text x={poolX + poolW / 2} y={poolTopY + poolHeight / 2 - 11} textAnchor="middle" fontSize="11.5" fontWeight="600" fill="#0a63b8">
         调仓资金池
       </text>
       <text x={poolX + poolW / 2} y={poolTopY + poolHeight / 2 + 8} textAnchor="middle" fontSize="13" fontWeight="700" fill="#1e293b">
         {money2(result.totalFlowVolume)}
       </text>
-      <text x={poolX + poolW / 2} y={poolTopY + poolHeight / 2 + 23} textAnchor="middle" fontSize="10" fill="#64748b">
+      <text x={poolX + poolW / 2} y={poolTopY + poolHeight / 2 + 23} textAnchor="middle" fontSize="11" fill="#64748b">
         {result.validStepCount} 步有效操作
       </text>
 
@@ -492,7 +497,7 @@ function TimelineSvg({
             )}
             <rect x={x} y={y} width={cardW} height={cardH} rx="8" fill={colors.fill} stroke={colors.stroke} strokeWidth="1" />
             <rect x={x + 10} y={y + 10} width="44" height="18" rx="9" fill={colors.accent} />
-            <text x={x + 32} y={y + 22.5} textAnchor="middle" fontSize="10" fontWeight="700" fill="#ffffff">
+            <text x={x + 32} y={y + 22.5} textAnchor="middle" fontSize="11" fontWeight="700" fill="#ffffff">
               Step {idx + 1}
             </text>
             <text x={x + 60} y={y + 23} fontSize="12.5" fontWeight="700" fill="#1f2937">
@@ -538,6 +543,17 @@ export function RebalanceDiagram({
   const [zoomPercent, setZoomPercent] = useState<number>(100);
   const [feedback, setFeedback] = useState<string | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+
+  // 宽屏把多余空间分给流带，缩放按钮只改变显示比例。
+  const [flowWidth, setFlowWidth] = useState(960);
+  const observeDiagram = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setFlowWidth(Math.max(760, Math.round(entry.contentRect.width)));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   const hasFlow = result.validStepCount > 0 && result.totalFlowVolume > ZERO;
   const safeFileBase = (planName.trim() || "rebalance-plan").replace(/[^\w\u4e00-\u9fa5-]+/g, "_");
@@ -651,9 +667,9 @@ export function RebalanceDiagram({
             <p>在上方添加至少一条有效的卖出或买入步骤，这里会自动生成可导出的调仓计划图。</p>
           </div>
         ) : (
-          <div className="rebal-svg-wrap">
+          <div className="rebal-svg-wrap" ref={observeDiagram}>
             {diagramMode === "sankey" ? (
-              <SankeySvg planName={planName} result={result} zoomPercent={zoomPercent} svgRef={svgRef} />
+              <SankeySvg width={flowWidth} planName={planName} result={result} zoomPercent={zoomPercent} svgRef={svgRef} />
             ) : (
               <TimelineSvg planName={planName} result={result} zoomPercent={zoomPercent} svgRef={svgRef} />
             )}
