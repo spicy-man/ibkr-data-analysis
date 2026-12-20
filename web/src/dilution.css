@@ -8,20 +8,22 @@
 }
 .sim-open {
   letter-spacing: normal;
-  margin-inline-start: 8px;
-  padding: 3px 8px;
+  margin-inline-start: 6px;
+  padding: 2px 7px;
   border-radius: 6px;
   background: rgba(var(--accent-rgb), 0.1);
-  font: var(--text-caption-strong);
+  color: var(--accent);
+  font: var(--fw-medium) 11.5px/15px var(--font-sans);
 }
-.sim-open:hover, :where(.sim-workspace button:not(.btn):hover), button.zc-delta:hover { text-decoration: underline; }
+.sim-open:hover { background: rgba(var(--accent-rgb), 0.18); text-decoration: none; }
+:where(.sim-workspace button:not(.btn):hover), button.zc-delta:hover { text-decoration: underline; }
 
 .zc-cell { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
-.zc-delta { border: 0; font: var(--text-caption-strong); font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 999px; }
+.zc-delta { border: 0; font: var(--fw-medium) 11.5px/15px var(--font-sans); font-variant-numeric: tabular-nums; padding: 1px 7px; border-radius: 999px; }
 button.zc-delta { cursor: pointer; }
-.zc-sell { background: rgba(var(--accent-rgb), 0.1); color: var(--accent); }
-.zc-buy { background: rgba(36, 138, 61, 0.12); color: var(--pos); }
-.zc-zero { background: rgba(0, 0, 0, 0.06); color: var(--muted); }
+.zc-sell { background: var(--accent-soft); color: var(--accent); }
+.zc-buy { background: #ecfdf5; color: var(--pos); }
+.zc-zero { background: #f3f4f6; color: #6b7280; }
 
 /* ===== 便当胶囊 Bento 推演居中弹窗卡片（入场/退场动画） ===== */
 .sim-modal {
