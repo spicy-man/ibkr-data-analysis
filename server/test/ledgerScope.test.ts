@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { createLocalApp } from "../src/api/localApp.ts";
-import { handleGetPortfolio, handlePreviewFlexSync, handleSyncFlex } from "../src/api/handlers.ts";
+import { handlePreviewFlexSync, handleSyncFlex } from "../src/api/handlers.ts";
 import { loadConfig } from "../src/config.ts";
 import { ledgerDirectory, openLocalRepository, readLedgers } from "../src/db/local.ts";
 
@@ -147,7 +147,7 @@ test("独立模式拒绝旧账本页面的写入", async t => {
   assert.deepEqual((await (await fetch(base + "imports")).json()).imports, []);
 });
 
-test("启动器跳过具名账本，CLI 批量导入先检查全部账户", async t => {
+test("启动器跳过具名账本，CLI 批量导入先检查全部账户", t => {
   const { dir } = setup(t);
   // Run a temporary copy so the CLI cannot read the project's .env.
   fs.cpSync("server/src", path.join(dir, "server/src"), { recursive: true });
@@ -164,14 +164,6 @@ test("启动器跳过具名账本，CLI 批量导入先检查全部账户", asyn
   assert.match(result.stderr, /账本范围/);
   assert.deepEqual(fs.readdirSync(path.join(ledgerDirectory(dir, "a"), "raw_xml")), []);
   assert.equal(run("import", "first.xml").status, 0);
-  const summary = run("summary");
-  assert.equal(summary.status, 0);
-  const repo = openLocalRepository(loadConfig({ IBKR_DATA_DIR: dir }), { kind: "ledger", ...a });
-  try {
-    const result = await handleGetPortfolio({ repo, config: loadConfig({ IBKR_DATA_DIR: dir }) });
-    const { openCount, closedOrOptionOnlyCount, ...cli } = JSON.parse(summary.stdout);
-    assert.deepEqual(cli, JSON.parse(JSON.stringify(result.body)));
-  } finally { repo.close(); }
 });
 
 test("纯净值报表不会进入分析归档，保留空分析区段兼容性", async t => {

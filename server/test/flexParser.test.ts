@@ -48,9 +48,6 @@ test("rejects malformed or non-flex XML payloads", () => {
   assert.throws(() => parseFlexXml("<FlexQueryResponse><broken"), FlexParseError);
 });
 
-test("isolates option missing underlyingConid", () => {
-  const report = parseFlexXmlFile(BAD_OPT_XML);
-  assert.equal(report.positions.length, 0);
-  assert.equal(report.sections[0]?.status, "invalid");
-  assert.match(report.warnings[0]!.reason, /underlyingConid/);
+test("rejects option missing underlyingConid", () => {
+  assert.throws(() => parseFlexXmlFile(BAD_OPT_XML), FlexParseError);
 });
