@@ -270,7 +270,7 @@ function PositionTable({
         </div>
       </div>
       <div className="table-wrap" tabIndex={0} role="region" aria-label="持仓数据表">
-        <table className="position-table">
+        <table className={variant === "open" && viewMode === "full" ? "position-table dense-table" : "position-table"}>
           <thead>
             <tr>
               {columns.map((column, idx) => {
@@ -370,7 +370,6 @@ export function App({
     { id: "rebalance", label: "调仓计划", count: activeRebalancePlan?.steps.length ?? 0, icon: "M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4" },
     { id: "closed", label: "已清仓 / 纯期权", count: portfolio?.closedOrOptionOnly.length ?? 0, icon: "M4 4h16v16H4zM8 12l3 3 5-6" },
     { id: "calendar", label: "日历流水", count: state.calendar.length, icon: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4" },
-    { id: "imports", label: "导入记录", count: state.imports.length, icon: "M12 3v12m0 0l-4-4m4 4l4-4M4 20h16" },
   ];
 
   const credFields = [
@@ -381,22 +380,20 @@ export function App({
 
   const kpis = portfolio
     ? [
-        { label: "在手账面总成本", value: formatMoney(portfolio.totalBookCost), sub: `市值 ${formatMoney(portfolio.totalMarketValue)}` },
-        { label: "在手仓位占净清算", value: formatPercent(portfolio.totalNavWeightPercent), sub: portfolio.totalNav !== null ? `合并净清算 ${formatMoney(portfolio.totalNav)}` : "请先配置并点击「同步 NAV」" },
-        { label: "在手真实摊薄总成本", value: formatMoney(portfolio.totalDilutedCost), sub: portfolio.cutoffDate ? `自 ${portfolio.cutoffDate} 起摊薄` : "全历史流水摊薄" },
-        { label: "正股已实现盈亏", value: formatSignedMoney(portfolio.totalStockRealizedPnl), valCls: pnlClassName(portfolio.totalStockRealizedPnl), sub: "含已清仓标的" },
-        { label: "期权已实现盈亏", value: formatSignedMoney(portfolio.totalOptionRealizedPnl), valCls: pnlClassName(portfolio.totalOptionRealizedPnl), sub: "权利金已归集至底层标的" },
-        { label: "股息 / 预扣税", value: formatSignedMoney(portfolio.totalDividends), valCls: "pos", sub: `扣税 ${formatSignedMoney(portfolio.totalWithholdingTax)}`, subCls: "neg" },
-        { label: "账户级利息 / 费用", value: formatSignedMoney(portfolio.accountLevelInterest), valCls: pnlClassName(portfolio.accountLevelInterest), sub: `费用 ${formatSignedMoney(portfolio.accountLevelFees)}（不摊入个股）` },
+        { icon: "M3 18l6-7 4 4 8-10M14 5h7v7", label: "正股已实现盈亏", value: formatSignedMoney(portfolio.totalStockRealizedPnl), valCls: pnlClassName(portfolio.totalStockRealizedPnl), sub: "含已清仓标的" },
+        { icon: "M6 4v16M3 8h6v7H3zM17 3v18M14 6h6v7h-6z", label: "期权已实现盈亏", value: formatSignedMoney(portfolio.totalOptionRealizedPnl), valCls: pnlClassName(portfolio.totalOptionRealizedPnl), sub: "权利金已归集至底层标的" },
+        { icon: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M8 12h8M12 8v8", label: "股息 / 预扣税", value: formatSignedMoney(portfolio.totalDividends), valCls: "pos", sub: `扣税 ${formatSignedMoney(portfolio.totalWithholdingTax)}`, subCls: "neg" },
+        { icon: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M8 16l8-8M8 8h.01M16 16h.01", label: "账户级利息 / 费用", value: formatSignedMoney(portfolio.accountLevelInterest), valCls: pnlClassName(portfolio.accountLevelInterest), sub: `费用 ${formatSignedMoney(portfolio.accountLevelFees)}（不摊入个股）` },
       ]
     : [];
+
+  const showOverview = portfolio && (state.activeTab === "open" || state.activeTab === "closed");
 
   const pageTitles: Record<ActiveTab, string> = {
     open: "持仓与真实摊薄成本",
     rebalance: "组合调仓计划",
     closed: "已清仓 / 纯期权收益",
     calendar: "日历流水",
-    imports: "导入记录",
   };
 
   return (
@@ -432,9 +429,12 @@ export function App({
       </aside>
 
       <main className="app-main">
-        <header className="page-header">
+        <header className={showOverview ? "page-header overview" : "page-header"}>
           <div className="page-header-title">
-            <h1>{pageTitles[state.activeTab]}</h1>
+            <h1>
+              {showOverview && <NavIcon d="M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18" />}
+              {pageTitles[state.activeTab]}
+            </h1>
             <p className="subtitle">{selected ? selected.accountIds.join("、") : "本地独立账本"} · USD 美股 · 本地数据存储</p>
           </div>
           <div className="header-actions">
@@ -466,6 +466,20 @@ export function App({
               {state.syncing ? "正在请求报表，可能需要几分钟…" : coolingUntil ? `冷却中（${coolingUntil} 后）` : "同步持仓分析"}
             </button>
           </div>
+          {showOverview && (
+            <section className="kpi-grid" aria-label="持仓概览">
+              {kpis.map(k => (
+                <div key={k.label} className="kpi-card">
+                  <span className="kpi-icon"><NavIcon d={k.icon} /></span>
+                  <div className="kpi-info">
+                    <div className="kpi-label">{k.label}</div>
+                    <div className={`kpi-value${k.valCls ? ` ${k.valCls}` : ""}`}>{k.value}</div>
+                    <div className={`kpi-sub${k.subCls ? ` ${k.subCls}` : ""}`}>{k.sub}</div>
+                  </div>
+                </div>
+              ))}
+            </section>
+          )}
         </header>
 
         <ImportPreviewModal queue={state.previewQueue} />
@@ -538,18 +552,6 @@ export function App({
           </div>
         )}
 
-        {portfolio && (state.activeTab === "open" || state.activeTab === "closed") && (
-          <section className="kpi-grid">
-            {kpis.map(k => (
-              <div key={k.label} className="kpi-card">
-                <div className="kpi-label">{k.label}</div>
-                <div className={`kpi-value${k.valCls ? ` ${k.valCls}` : ""}`}>{k.value}</div>
-                <div className={`kpi-sub${k.subCls ? ` ${k.subCls}` : ""}`}>{k.sub}</div>
-              </div>
-            ))}
-          </section>
-        )}
-
         {state.activeTab === "rebalance" ? (
           state.loading && !portfolio ? (
             <section className="panel"><div className="empty-state">正在加载本地账本...</div></section>
@@ -557,7 +559,7 @@ export function App({
             <RebalancePanel portfolio={portfolio} />
           )
         ) : (
-          <section className="panel">
+          <section className="panel table-panel">
             {state.loading && !portfolio ? (
               <div className="empty-state">正在加载本地账本...</div>
             ) : state.activeTab === "open" || state.activeTab === "closed" ? (
@@ -568,7 +570,7 @@ export function App({
                 onSelect={(conid, sym) => void dashboardStore.openLedger(conid, sym)}
                 onSimulate={(conid, mode) => dashboardStore.openSimulation(conid, mode)}
               />
-            ) : state.activeTab === "calendar" ? (
+            ) : (
               state.calendar.length === 0 ? (
                 <div className="empty-state">暂无日历流水记录，请先导入历史 XML 或同步持仓分析。</div>
               ) : (
@@ -584,7 +586,7 @@ export function App({
                     <tbody>
                       {state.calendar.map(entry => (
                         <tr key={entry.eventDate}>
-                          <td className="left"><strong>{entry.eventDate}</strong></td>
+                          <td className="left table-number">{entry.eventDate}</td>
                           <td>{entry.tradeCount}</td>
                           <td className={pnlClassName(entry.stockRealizedPnl)}>{formatSignedMoney(entry.stockRealizedPnl)}</td>
                           <td className={pnlClassName(entry.optionRealizedPnl)}>{formatSignedMoney(entry.optionRealizedPnl)}</td>
@@ -599,45 +601,54 @@ export function App({
                   </table>
                 </div>
               )
+            )}
+          </section>
+        )}
+
+        {state.activeTab === "open" && portfolio && (
+          <section className="panel table-panel import-history" aria-labelledby="import-history-title">
+            <h2 id="import-history-title">
+              <NavIcon d="M12 3v12m0 0l-4-4m4 4l4-4M4 20h16" />
+              导入记录
+              <span className="muted">{state.imports.length} 条</span>
+            </h2>
+            {state.imports.length === 0 ? (
+              <div className="empty-state">暂无导入记录，点击页头的「导入历史 XML」开始。</div>
             ) : (
-              state.imports.length === 0 ? (
-                <div className="empty-state">暂无导入记录，点击右上角「导入历史 XML」开始。</div>
-              ) : (
-                <div className="table-wrap" tabIndex={0} role="region" aria-label="导入记录表">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th scope="col" className="left">导入 ID</th><th scope="col" className="left">来源</th><th scope="col" className="left">查询名称</th>
-                        <th scope="col" className="left">日期区间</th><th scope="col" className="left">导入时间</th><th scope="col" className="center">操作</th>
+              <div className="table-wrap" tabIndex={0} role="region" aria-label="导入记录表">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col" className="left">导入 ID</th><th scope="col" className="left">来源</th><th scope="col" className="left">查询名称</th>
+                      <th scope="col" className="left">日期区间</th><th scope="col" className="left">导入时间</th><th scope="col" className="center">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {state.imports.map(imp => (
+                      <tr key={imp.importId}>
+                        <td className="left table-number">#{imp.importId}</td>
+                        <td className="left">{imp.sourceType}</td>
+                        <td className="left">{imp.queryName || "--"}</td>
+                        <td className="left table-number">{imp.statementFrom ?? "--"} ~ {imp.statementTo ?? "--"}</td>
+                        <td className="muted left table-number">{imp.importedAt.slice(0, 19).replace("T", " ")}</td>
+                        <td className="center">
+                          <button
+                            className="btn btn-danger-ghost"
+                            disabled={state.deleting || state.loading || state.importing || state.syncing || state.syncingEquity || state.previewQueue.length > 0}
+                            onClick={() => {
+                              if (window.confirm(`删除导入 #${imp.importId}（${imp.statementFrom ?? "--"} 至 ${imp.statementTo ?? "--"}）？\n\n将删除数据库中该次导入的独有成交、现金流水及持仓快照，并按其他报表恢复重叠数据。原始 XML 会保留。此操作无法一键撤销。`)) {
+                                void dashboardStore.deleteImport(imp);
+                              }
+                            }}
+                          >
+                            删除
+                          </button>
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {state.imports.map(imp => (
-                        <tr key={imp.importId}>
-                          <td className="left">#{imp.importId}</td>
-                          <td className="left">{imp.sourceType}</td>
-                          <td className="left">{imp.queryName || "--"}</td>
-                          <td className="left">{imp.statementFrom ?? "--"} ~ {imp.statementTo ?? "--"}</td>
-                          <td className="muted left">{imp.importedAt.slice(0, 19).replace("T", " ")}</td>
-                          <td className="center">
-                            <button
-                              className="btn btn-danger-ghost"
-                              disabled={state.deleting || state.loading || state.importing || state.syncing || state.syncingEquity || state.previewQueue.length > 0}
-                              onClick={() => {
-                                if (window.confirm(`删除导入 #${imp.importId}（${imp.statementFrom ?? "--"} 至 ${imp.statementTo ?? "--"}）？\n\n将删除数据库中该次导入的独有成交、现金流水及持仓快照，并按其他报表恢复重叠数据。原始 XML 会保留。此操作无法一键撤销。`)) {
-                                  void dashboardStore.deleteImport(imp);
-                                }
-                              }}
-                            >
-                              删除
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </section>
         )}
@@ -680,10 +691,10 @@ export function App({
                       <tbody>
                         {state.ledgerEvents.map(ev => (
                           <tr key={JSON.stringify([ev.accountId, ev.source, ev.eventId])}>
-                            <td className="left">{ev.eventDate}<div className="muted">{ev.accountId}</div></td>
+                            <td className="left table-number">{ev.eventDate}<div className="table-note">{ev.accountId}</div></td>
                             <td className="left">{ev.category}</td>
                             <td className="left desc-cell">
-                              {ev.symbol} <span className="muted">{ev.description}</span>
+                              <span className="symbol-cell">{ev.symbol}</span> <span className="table-note">{ev.description}</span>
                               {ev.notes && <span className="badge">{ev.notes}</span>}
                             </td>
                             <td>{ev.quantity !== null ? formatQty(ev.quantity) : "--"}</td>

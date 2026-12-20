@@ -2,6 +2,20 @@ import { divDecimal, parseDecimal, ZERO, type ScaledDecimal } from "../money.ts"
 
 const ONE = parseDecimal("1");
 const CENTI = parseDecimal("0.01");
+const IBKR_TIERED_RATE = parseDecimal("0.0035");
+const IBKR_TIERED_MIN_FEE = parseDecimal("0.35");
+const IBKR_TIERED_MAX_RATE = parseDecimal("0.01");
+
+/** Estimate IBKR US Tiered stock commission: min(max(shares * $0.0035, $0.35), gross * 1%). */
+export function estimateIbkrTieredFee(shares: ScaledDecimal, price: ScaledDecimal): ScaledDecimal {
+  if (shares <= ZERO || price <= ZERO) return ZERO;
+  const gross = divDecimal(shares * price, ONE * ONE);
+  if (gross <= ZERO) return ZERO;
+  const perShare = divDecimal(shares * IBKR_TIERED_RATE, ONE * ONE);
+  const floored = perShare > IBKR_TIERED_MIN_FEE ? perShare : IBKR_TIERED_MIN_FEE;
+  const cap = divDecimal(gross * IBKR_TIERED_MAX_RATE, ONE * ONE);
+  return floored < cap ? floored : cap;
+}
 
 export type RebalanceAction = "sell" | "buy";
 export type RebalanceStepMode = "shares" | "amount" | "targetCost";
@@ -23,7 +37,8 @@ export interface RebalanceStepInput {
   readonly mode: RebalanceStepMode;
   readonly value: ScaledDecimal | null;
   readonly price: ScaledDecimal | null;
-  readonly fee: ScaledDecimal | null;
+  /** Omit (undefined) to auto-estimate via IBKR US Tiered fee schedule; pass explicit value to override. */
+  readonly fee?: ScaledDecimal | null;
   readonly fractional: boolean;
   readonly note?: string;
 }
@@ -379,6 +394,171 @@ function computeBuyShares(
   return { shares: buyShares };
 }
 
+function solveAutoBuyAmount(
+  budget: ScaledDecimal,
+  price: ScaledDecimal,
+  unitStep: ScaledDecimal,
+): { shares: ScaledDecimal; fee: ScaledDecimal } | { error: string } {
+  if (budget <= ZERO) return { error: "投入预算须大于 0" };
+  let hi = (budget * ONE) / (price * unitStep);
+  if (hi <= ZERO) return { error: "预算不足，无法买入最小交易单位" };
+
+  let lo = 0n;
+  while (lo < hi) {
+    const mid = (lo + hi + 1n) / 2n;
+    const shares = mid * unitStep;
+    const gross = divDecimal(shares * price, ONE * ONE);
+    const fee = estimateIbkrTieredFee(shares, price);
+    if (gross + fee <= budget) {
+      lo = mid;
+    } else {
+      hi = mid - 1n;
+    }
+  }
+  if (lo <= ZERO) return { error: "预算不足，无法买入最小交易单位" };
+  const shares = lo * unitStep;
+  return { shares, fee: estimateIbkrTieredFee(shares, price) };
+}
+
+function solveAutoBuyAboveTarget(
+  pos: Pick<MutablePosition, "qty" | "cost">,
+  target: ScaledDecimal,
+  price: ScaledDecimal,
+  unitStep: ScaledDecimal,
+): { shares: ScaledDecimal; fee: ScaledDecimal } | { error: string } {
+  if (price <= target) {
+    return { error: "当前摊薄单价与买入价均不高于目标价，请改用股数或预算买入" };
+  }
+  const absGap = target * pos.qty - pos.cost * ONE;
+  const spread = price - target;
+  let hi = absGap / (unitStep * spread);
+  if (hi <= ZERO) {
+    return { error: "当前已接近目标摊薄单价，无额外加仓空间" };
+  }
+
+  let lo = 0n;
+  while (lo < hi) {
+    const mid = (lo + hi + 1n) / 2n;
+    const shares = mid * unitStep;
+    const gross = divDecimal(shares * price, ONE * ONE);
+    const fee = estimateIbkrTieredFee(shares, price);
+    const afterCost = pos.cost + gross + fee;
+    const afterQty = pos.qty + shares;
+    if (afterCost * ONE <= target * afterQty) {
+      lo = mid;
+    } else {
+      hi = mid - 1n;
+    }
+  }
+  if (lo <= ZERO) {
+    return { error: "当前已接近目标摊薄单价，无额外加仓空间" };
+  }
+  const shares = lo * unitStep;
+  return { shares, fee: estimateIbkrTieredFee(shares, price) };
+}
+
+function solveAutoTargetMinShares(
+  pos: Pick<MutablePosition, "qty" | "cost">,
+  action: RebalanceAction,
+  target: ScaledDecimal,
+  price: ScaledDecimal,
+  unitStep: ScaledDecimal,
+): { shares: ScaledDecimal; fee: ScaledDecimal } | { error: string } {
+  const isSell = action === "sell";
+  if (pos.qty <= ZERO) {
+    return { error: isSell ? "当前无可卖持仓" : "新建仓标的请按股数或预算金额买入" };
+  }
+  const gap = pos.cost * ONE - target * pos.qty;
+  if (isSell) {
+    if (gap <= ZERO) return { error: "当前摊薄单价已低于或等于目标价，无需卖出" };
+    if (price <= target) return { error: "卖出价须高于目标摊薄单价才能通过减仓摊薄成本" };
+  } else {
+    if (gap <= ZERO) return solveAutoBuyAboveTarget(pos, target, price, unitStep);
+    if (price >= target) return { error: "买入价须低于目标摊薄单价才能向下摊薄" };
+  }
+
+  const isFeasible = (shares: ScaledDecimal): boolean => {
+    if (shares <= ZERO) return false;
+    if (isSell && shares > pos.qty) return false;
+    const gross = divDecimal(shares * price, ONE * ONE);
+    const fee = estimateIbkrTieredFee(shares, price);
+    if (isSell) {
+      if (gross < fee) return false;
+      const afterQty = pos.qty - shares;
+      const afterCost = pos.cost - (gross - fee);
+      return afterQty === ZERO ? target === ZERO && afterCost <= ZERO : afterCost * ONE <= target * afterQty;
+    }
+    const afterQty = pos.qty + shares;
+    const afterCost = pos.cost + gross + fee;
+    return afterCost * ONE <= target * afterQty;
+  };
+
+  const spread = isSell ? price - target : target - price;
+  // For each fractional remainder, adding a whole share increases rounded
+  // gross by exactly price. The fee budget therefore grows by spread.
+  // This bounds the search to one remainder for whole shares, 100 for cents.
+  const firstOffset = (shortfall: bigint, gain: bigint): bigint | null =>
+    shortfall <= ZERO ? ZERO : gain > ZERO ? (shortfall + gain - 1n) / gain : null;
+  let best: ScaledDecimal | null = null;
+  for (let base = unitStep; base <= ONE; base += unitStep) {
+    if (isSell && base > pos.qty) break;
+    const gross = divDecimal(base * price, ONE * ONE);
+    const margin = (isSell ? gross * ONE : -gross * ONE) + (isSell ? -target : target) * base - gap;
+    // Floor toward negative infinity: commission is payable in whole scaled units.
+    const budget = margin >= ZERO ? margin / ONE : -((-margin + ONE - 1n) / ONE);
+    const perShare = divDecimal(base * IBKR_TIERED_RATE, ONE * ONE);
+
+    // min(cap, max(minimum, perShare)) fits if either branch fits.
+    // For nonnegative gross, round(gross * rate / ONE) <= budget iff
+    // gross * rate + ONE/2 < (budget + 1) * ONE.
+    const capOffset = firstOffset(
+      gross * IBKR_TIERED_MAX_RATE + ONE / 2n + 1n - (budget + 1n) * ONE,
+      spread * ONE - price * IBKR_TIERED_MAX_RATE,
+    );
+    const minimumOffset = firstOffset(IBKR_TIERED_MIN_FEE - budget, spread);
+    const rateOffset = firstOffset(perShare - budget, spread - IBKR_TIERED_RATE);
+    const regularOffset = minimumOffset === null || rateOffset === null
+      ? null : minimumOffset > rateOffset ? minimumOffset : rateOffset;
+
+    for (const offset of [capOffset, regularOffset]) {
+      if (offset === null) continue;
+      const shares = base + offset * ONE;
+      if ((best === null || shares < best) && isFeasible(shares)) best = shares;
+    }
+  }
+  if (best !== null) return { shares: best, fee: estimateIbkrTieredFee(best, price) };
+
+  if (isSell) {
+    const fullGross = divDecimal(pos.qty * price, ONE * ONE);
+    const fullFee = estimateIbkrTieredFee(pos.qty, price);
+    const fullAfterCost = pos.cost - (fullGross - fullFee);
+    if (fullGross >= fullFee && fullAfterCost <= ZERO && target !== ZERO) {
+      return { error: "需清仓才能达到目标价，无剩余股数" };
+    }
+    return { error: "即使清仓也无法将摊薄单价降至目标价" };
+  }
+  return { error: "含预估佣金后无法通过该买入价达到目标摊薄单价" };
+}
+
+function resolveAutoFeeStep(
+  pos: Pick<MutablePosition, "qty" | "cost">,
+  step: Omit<ValidatedStep, "fee">,
+  unitStep: ScaledDecimal,
+): { shares: ScaledDecimal; fee: ScaledDecimal } | { error: string } {
+  if (step.action === "buy" && step.mode === "amount") {
+    return solveAutoBuyAmount(step.value, step.price, unitStep);
+  }
+  if (step.mode === "targetCost") {
+    return solveAutoTargetMinShares(pos, step.action, step.value, step.price, unitStep);
+  }
+  const computed =
+    step.action === "sell"
+      ? computeSellShares(pos, { ...step, fee: ZERO }, unitStep)
+      : computeBuyShares(pos, { ...step, fee: ZERO }, unitStep);
+  if ("error" in computed) return computed;
+  return { shares: computed.shares, fee: estimateIbkrTieredFee(computed.shares, step.price) };
+}
+
 export function simulateRebalancePlan(input: RebalancePlanInput): RebalancePlanResult {
   const initialCash = input.initialCash < ZERO ? ZERO : input.initialCash;
   const positionsMap = new Map<string, MutablePosition>();
@@ -446,7 +626,8 @@ export function simulateRebalancePlan(input: RebalancePlanInput): RebalancePlanR
       stepResults.push(makeErrorStep(step, i, snapshotForError, cashPool, "请输入大于 0 的计划成交价"));
       continue;
     }
-    if (step.fee === null || step.fee < ZERO) {
+    const autoFee = step.fee === undefined;
+    if (!autoFee && (step.fee === null || step.fee < ZERO)) {
       errorStepCount += 1;
       stepResults.push(makeErrorStep(step, i, snapshotForError, cashPool, "请输入非负预估佣金"));
       continue;
@@ -457,28 +638,66 @@ export function simulateRebalancePlan(input: RebalancePlanInput): RebalancePlanR
       continue;
     }
 
+    const unitStep = step.fractional ? CENTI : ONE;
+    const resolved = autoFee
+      ? resolveAutoFeeStep(
+          snapshotForError,
+          {
+            action: step.action,
+            mode: step.mode,
+            value: step.value,
+            price: step.price,
+            fractional: step.fractional,
+          },
+          unitStep,
+        )
+      : (() => {
+          const explicitFee = step.fee!;
+          const computed =
+            step.action === "sell"
+              ? computeSellShares(
+                  snapshotForError,
+                  {
+                    action: step.action,
+                    mode: step.mode,
+                    value: step.value,
+                    price: step.price,
+                    fee: explicitFee,
+                    fractional: step.fractional,
+                  },
+                  unitStep,
+                )
+              : computeBuyShares(
+                  snapshotForError,
+                  {
+                    action: step.action,
+                    mode: step.mode,
+                    value: step.value,
+                    price: step.price,
+                    fee: explicitFee,
+                    fractional: step.fractional,
+                  },
+                  unitStep,
+                );
+          return "error" in computed ? computed : { shares: computed.shares, fee: explicitFee };
+        })();
+
+    if ("error" in resolved) {
+      errorStepCount += 1;
+      stepResults.push(makeErrorStep(step, i, snapshotForError, cashPool, resolved.error));
+      continue;
+    }
+
     const validated: ValidatedStep = {
       action: step.action,
       mode: step.mode,
       value: step.value,
       price: step.price,
-      fee: step.fee,
+      fee: resolved.fee,
       fractional: step.fractional,
     };
 
-    const unitStep = step.fractional ? CENTI : ONE;
-    const computed =
-      step.action === "sell"
-        ? computeSellShares(snapshotForError, validated, unitStep)
-        : computeBuyShares(snapshotForError, validated, unitStep);
-
-    if ("error" in computed) {
-      errorStepCount += 1;
-      stepResults.push(makeErrorStep(step, i, snapshotForError, cashPool, computed.error));
-      continue;
-    }
-
-    const shares = computed.shares;
+    const shares = resolved.shares;
     const grossAmount = divDecimal(shares * validated.price, ONE * ONE);
     if (step.action === "sell" && grossAmount < validated.fee) {
       errorStepCount += 1;

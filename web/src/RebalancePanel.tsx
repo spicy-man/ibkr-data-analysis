@@ -87,7 +87,6 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
       mode: s.mode,
       value: s.mode === "targetCost" ? readSignedInput(s.valueText) : readInput(s.valueText),
       price: readInput(s.priceText),
-      fee: s.feeText.trim() === "" ? ZERO : readInput(s.feeText),
       fractional: s.fractional,
       note: s.note,
     };
@@ -111,7 +110,6 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
       mode: "targetCost",
       valueText: "0",
       priceText: defaultPriceText(first),
-      feeText: "0",
       fractional: false,
       note: "",
     });
@@ -127,7 +125,6 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
       mode: "amount",
       valueText: planResult.cash.endingCash > ZERO ? floor2Input(planResult.cash.endingCash) : "5000",
       priceText: defaultPriceText(candidate),
-      feeText: "0",
       fractional: false,
       note: "",
     });
@@ -170,12 +167,12 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
 
   const kpis = [
     {
-      label: "总仓位（前 → 后）",
+      label: "调仓后总仓位",
       value: money2(planResult.totalAfterMarketValue),
-      sub: `原 ${money2(planResult.totalBeforeMarketValue)}（${signedMoney2(planResult.marketValueDelta)}）`,
+      sub: `调仓前 ${money2(planResult.totalBeforeMarketValue)}（${signedMoney2(planResult.marketValueDelta)}）`,
     },
     {
-      label: "总杠杆率（前 → 后）",
+      label: "总杠杆率",
       valueClass: levClass,
       value: planResult.beforeLeverage !== null ? `${lev2(planResult.beforeLeverage)} → ${lev2(planResult.afterLeverage)}` : "--",
       sub:
@@ -184,33 +181,15 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
           : "请先同步 NAV 以计算杠杆率",
     },
     {
-      label: "卖出净释放 / 买入投入",
-      valueClass: "pos",
-      value: money2(planResult.cash.totalReleased),
-      sub: `买入 ${money2(planResult.cash.totalDeployed)} · 佣金 ${money2(planResult.cash.totalFees)}`,
-    },
-    {
       label: endingCashNeg ? "资金池净缺口" : "调仓后现金结余",
       valueClass: endingCashNeg ? "neg" : "pos",
-      cardClass: endingCashNeg ? "kpi-card-warn" : "",
+      cardClass: endingCashNeg ? "is-deficit" : "",
       value: signedMoney2(planResult.cash.endingCash),
       sub: endingCashNeg
         ? "需补充资金或增加卖出释放"
         : planResult.cash.utilizationPercent !== null
           ? `可用资金利用率 ${pct2(planResult.cash.utilizationPercent)}`
           : "尚未配置资金",
-    },
-    {
-      label: "过程峰值资金缺口",
-      valueClass: planResult.cash.peakDeficit > ZERO ? "neg" : "",
-      cardClass: planResult.cash.peakDeficit > ZERO ? "kpi-card-warn" : "",
-      value: planResult.cash.peakDeficit > ZERO ? `-${money2(planResult.cash.peakDeficit)}` : "$0.00",
-      sub: planResult.cash.peakDeficit > ZERO ? "先买后卖存在临时垫资需求" : "全程现金流为正，无需垫资",
-    },
-    {
-      label: "组合摊薄总成本变化",
-      value: money2(planResult.totalAfterDilutedCost),
-      sub: `调仓前 ${money2(planResult.totalBeforeDilutedCost)}（${signedMoney2(planResult.totalAfterDilutedCost - planResult.totalBeforeDilutedCost)}）`,
     },
   ];
 
@@ -254,16 +233,6 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
           <button type="button" className="btn" disabled={activePlan.steps.length === 0} onClick={() => rebalanceStore.clearSteps()}>清空步骤</button>
           <button type="button" className="btn btn-danger-ghost" onClick={() => rebalanceStore.deleteActivePlan()}>删除方案</button>
         </div>
-      </section>
-
-      <section className="rebal-kpi-grid">
-        {kpis.map((k) => (
-          <div key={k.label} className={`kpi-card ${k.cardClass ?? ""}`}>
-            <div className="kpi-label">{k.label}</div>
-            <div className={`kpi-value ${k.valueClass ?? ""}`}>{k.value}</div>
-            <div className="kpi-sub">{k.sub}</div>
-          </div>
-        ))}
       </section>
 
       <section className="panel rebal-steps-panel">
@@ -427,10 +396,6 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
                   </div>
 
                   <div className="rebal-step-secondary">
-                    <label className="rebal-inline-mini">
-                      <span>预估佣金 ($)</span>
-                      <input type="text" inputMode="decimal" value={step.feeText} placeholder="0" onChange={(e) => update({ feeText: e.target.value })} />
-                    </label>
                     <label className="rebal-check">
                       <input type="checkbox" checked={step.fractional} onChange={(e) => update({ fractional: e.target.checked })} />
                       <span>允许碎股 (0.01)</span>
@@ -439,6 +404,9 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
                       <span>备注</span>
                       <input type="text" value={step.note} placeholder="可选，如：逢高减仓锁利" onChange={(e) => update({ note: e.target.value })} />
                     </label>
+                    <span className="rebal-fee-pill" title="按 IBKR 美股阶梯费率自动估算：每股 $0.0035，最低 $0.35，上限成交额 1%">
+                      估佣 {res.error ? "--" : money2(res.fee)}
+                    </span>
                   </div>
 
                   {res.error ? (
@@ -458,13 +426,13 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
                           {money2(res.beforeUnitCost)} → <strong>{res.afterUnitCost !== null ? money2(res.afterUnitCost) : "已清仓"}</strong>
                         </span>
                       </div>
-                      <div className="rebal-metric rebal-metric-right">
+                      <div className="rebal-metric">
                         <span className="rebal-metric-label">本步现金流</span>
                         <span className={`rebal-metric-val ${res.cashFlow >= ZERO ? "pos" : "neg"}`}>
                           <strong>{signedMoney2(res.cashFlow)}</strong>
                         </span>
                       </div>
-                      <div className="rebal-metric rebal-metric-right">
+                      <div className="rebal-metric">
                         <span className="rebal-metric-label">步后资金池</span>
                         <span className={`rebal-metric-val ${res.cashPoolAfter >= ZERO ? "pos" : "neg"}`}>
                           <strong>{money2(res.cashPoolAfter)}</strong>
@@ -479,7 +447,21 @@ export function RebalancePanel({ portfolio }: { portfolio: PortfolioSummary | nu
         )}
       </section>
 
-      <RebalanceDiagram planName={activePlan.name} result={planResult} />
+      <RebalanceDiagram
+        planName={activePlan.name}
+        result={planResult}
+        aside={
+          <div className="rebal-side-kpis" aria-label="调仓关键指标">
+            {kpis.map((k) => (
+              <div key={k.label} className={`rebal-side-kpi ${k.cardClass ?? ""}`}>
+                <div className="kpi-label">{k.label}</div>
+                <div className={`kpi-value ${k.valueClass ?? ""}`}>{k.value}</div>
+                <div className="kpi-sub">{k.sub}</div>
+              </div>
+            ))}
+          </div>
+        }
+      />
 
       <section className="panel rebal-compare-panel">
         <div className="rebal-section-head">

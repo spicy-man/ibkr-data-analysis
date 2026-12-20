@@ -9,7 +9,6 @@ export interface DraftRebalanceStep {
   readonly mode: RebalanceStepMode;
   readonly valueText: string;
   readonly priceText: string;
-  readonly feeText: string;
   readonly fractional: boolean;
   readonly note: string;
 }
@@ -71,7 +70,6 @@ function loadLedgerPlans(ledgerId: string): RebalanceStoreState {
               mode: s.mode === "amount" || s.mode === "targetCost" || s.mode === "shares" ? s.mode : ("shares" as const),
               valueText: typeof s.valueText === "string" ? s.valueText : "",
               priceText: typeof s.priceText === "string" ? s.priceText : "",
-              feeText: typeof s.feeText === "string" ? s.feeText : "0",
               fractional: Boolean(s.fractional),
               note: typeof s.note === "string" ? s.note : "",
             }))
