@@ -1,10 +1,92 @@
 import type { LocalLedger } from "../../shared/src/types";
 import { DilutionPanel } from "./DilutionPanel";
-import { useState, useRef, useSyncExternalStore } from "react";
+import { useState, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { MergedPositionRow } from "../../shared/src/types";
 import { ImportPreviewModal } from "./ImportPreviewModal";
 import { formatMoney, formatQty, formatSignedMoney, pnlClassName } from "./format";
 import { dashboardStore, type ActiveTab } from "./store";
+
+type ColumnId =
+  | "symbol" | "accounts" | "qty" | "bookCost" | "bookUnit" | "mark" | "marketValue"
+  | "stockPnl" | "optionPnl" | "netDividend" | "dilutionOffset" | "dilutedUnit" | "unrealized";
+
+interface ColumnDef {
+  id: ColumnId;
+  label: string;
+  left?: boolean;
+  cell: (row: MergedPositionRow, openSim: (conid: string) => void) => { className?: string; node: ReactNode };
+}
+
+const netDividendOf = (row: MergedPositionRow) => String(Number(row.dividends) + Number(row.withholdingTax));
+
+const COLUMNS: readonly ColumnDef[] = [
+  {
+    id: "symbol", label: "标的 / 方向", left: true,
+    cell: row => ({
+      className: "symbol-cell",
+      node: (
+        <>
+          {row.underlyingSymbol}
+          <span className={row.direction === "LONG" ? "badge badge-long" : row.direction === "SHORT" ? "badge badge-short" : "badge"}>
+            {row.direction}
+          </span>
+          {row.openOptions.length > 0 && <span className="badge badge-opt">{row.openOptions.length} 期权腿</span>}
+        </>
+      ),
+    }),
+  },
+  { id: "accounts", label: "账号", left: true, cell: row => ({ className: "muted", node: row.accounts.join(" + ") }) },
+  { id: "qty", label: "合并股数", cell: row => ({ node: formatQty(row.openQty) }) },
+  { id: "bookCost", label: "IBKR 账面成本", cell: row => ({ node: formatMoney(row.bookCostTotal) }) },
+  { id: "bookUnit", label: "账面单价", cell: row => ({ node: formatMoney(row.bookUnitCost) }) },
+  { id: "mark", label: "现价", cell: row => ({ node: formatMoney(row.markPrice) }) },
+  { id: "marketValue", label: "市值", cell: row => ({ node: formatMoney(row.marketValue) }) },
+  { id: "stockPnl", label: "正股已实现", cell: row => ({ className: pnlClassName(row.stockRealizedPnl), node: formatSignedMoney(row.stockRealizedPnl) }) },
+  { id: "optionPnl", label: "期权已实现", cell: row => ({ className: pnlClassName(row.optionRealizedPnl), node: formatSignedMoney(row.optionRealizedPnl) }) },
+  { id: "netDividend", label: "净股息(含扣税)", cell: row => ({ className: pnlClassName(netDividendOf(row)), node: formatSignedMoney(netDividendOf(row)) }) },
+  { id: "dilutionOffset", label: "净摊薄总额", cell: row => ({ className: pnlClassName(row.netDilutionOffset), node: formatSignedMoney(row.netDilutionOffset) }) },
+  {
+    id: "dilutedUnit", label: "真实摊薄单价",
+    cell: (row, openSim) => ({
+      className: pnlClassName(row.dilutedUnitCost),
+      node: (
+        <>
+          <strong>{formatMoney(row.dilutedUnitCost)}</strong>
+          {row.direction === "LONG" && (
+            <button className="sim-open" aria-label={row.underlyingSymbol + " 摊薄推演"}
+              onClick={event => {
+                event.stopPropagation();
+                openSim(row.underlyingConid);
+              }}>推演</button>
+          )}
+        </>
+      ),
+    }),
+  },
+  { id: "unrealized", label: "未实现盈亏", cell: row => ({ className: pnlClassName(row.unrealizedPnl), node: formatSignedMoney(row.unrealizedPnl) }) },
+];
+
+const DEFAULT_ORDER: readonly ColumnId[] = COLUMNS.map(column => column.id);
+const ORDER_KEY = "positionColumnOrder";
+
+function loadOrder(): ColumnId[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(ORDER_KEY) ?? "null");
+    if (Array.isArray(saved)) {
+      const known = saved.filter((id): id is ColumnId => DEFAULT_ORDER.includes(id));
+      const missing = DEFAULT_ORDER.filter(id => !known.includes(id));
+      return [...new Set(known), ...missing];
+    }
+  } catch { /* 偏好损坏时回退默认顺序 */ }
+  return [...DEFAULT_ORDER];
+}
+
+function moveColumn(order: readonly ColumnId[], from: ColumnId, to: ColumnId): ColumnId[] {
+  if (from === to) return [...order];
+  const next = order.filter(id => id !== from);
+  next.splice(next.indexOf(to) + (order.indexOf(from) < order.indexOf(to) ? 1 : 0), 0, from);
+  return next;
+}
 
 function PositionTable({
   rows,
@@ -16,84 +98,64 @@ function PositionTable({
   onSelect: (conid: string, symbol: string) => void;
 }) {
   const [selected, select] = useState<string | null>(null);
+  const [order, setOrder] = useState<ColumnId[]>(loadOrder);
+  const [dragging, setDragging] = useState<ColumnId | null>(null);
   const active = rows.find(row => row.underlyingConid === selected && row.direction === "LONG");
   if (rows.length === 0) {
     return <div className="empty-state">{emptyText}</div>;
   }
+  const commit = (next: ColumnId[]) => {
+    setOrder(next);
+    try { localStorage.setItem(ORDER_KEY, JSON.stringify(next)); } catch { /* 无法持久化时仅本次生效 */ }
+  };
+  const shift = (id: ColumnId, delta: number) => {
+    const index = order.indexOf(id);
+    const target = order[index + delta];
+    if (target) commit(moveColumn(order, id, target));
+  };
+  const columns = order.map(id => COLUMNS.find(column => column.id === id)!);
+  const customized = order.some((id, index) => id !== DEFAULT_ORDER[index]);
   return (
     <div className="table-wrap">
-      <table>
+      <div className="table-tools">
+        <span className="muted">拖动表头或点 ‹ › 调整列顺序</span>
+        {customized && <button className="btn" onClick={() => commit([...DEFAULT_ORDER])}>恢复默认列序</button>}
+      </div>
+      <table className="position-table">
         <thead>
           <tr>
-            <th className="left">标的 / 方向</th>
-            <th className="left">账号</th>
-            <th>合并股数</th>
-            <th>IBKR 账面成本</th>
-            <th>账面单价</th>
-            <th>现价</th>
-            <th>市值</th>
-            <th>正股已实现</th>
-            <th>期权已实现</th>
-            <th>净股息(含扣税)</th>
-            <th>净摊薄总额</th>
-            <th>真实摊薄单价</th>
-            <th>未实现盈亏</th>
+            {columns.map(column => (
+              <th
+                key={column.id}
+                className={`${column.left ? "left " : ""}draggable-th${dragging === column.id ? " dragging" : ""}`}
+                draggable
+                onDragStart={() => setDragging(column.id)}
+                onDragEnd={() => setDragging(null)}
+                onDragOver={event => event.preventDefault()}
+                onDrop={() => {
+                  if (dragging) commit(moveColumn(order, dragging, column.id));
+                  setDragging(null);
+                }}
+              >
+                <span className="th-inner">
+                  <button className="th-move" aria-label={column.label + " 左移"} onClick={() => shift(column.id, -1)}>‹</button>
+                  <span>{column.label}</span>
+                  <button className="th-move" aria-label={column.label + " 右移"} onClick={() => shift(column.id, 1)}>›</button>
+                </span>
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => {
-            const netDiv = String(Number(row.dividends) + Number(row.withholdingTax));
-            const dirClass =
-              row.direction === "LONG"
-                ? "badge badge-long"
-                : row.direction === "SHORT"
-                  ? "badge badge-short"
-                  : "badge";
-            return (
-              <tr
-                key={row.underlyingConid}
-                className="clickable"
-                onClick={() => onSelect(row.underlyingConid, row.underlyingSymbol)}
-              >
-                <td className="left symbol-cell">
-                  {row.underlyingSymbol}
-                  <span className={dirClass}>{row.direction}</span>
-                  {row.openOptions.length > 0 && (
-                    <span className="badge badge-opt">{row.openOptions.length} 期权腿</span>
-                  )}
-                </td>
-                <td className="left muted">{row.accounts.join(" + ")}</td>
-                <td>{formatQty(row.openQty)}</td>
-                <td>{formatMoney(row.bookCostTotal)}</td>
-                <td>{formatMoney(row.bookUnitCost)}</td>
-                <td>{formatMoney(row.markPrice)}</td>
-                <td>{formatMoney(row.marketValue)}</td>
-                <td className={pnlClassName(row.stockRealizedPnl)}>
-                  {formatSignedMoney(row.stockRealizedPnl)}
-                </td>
-                <td className={pnlClassName(row.optionRealizedPnl)}>
-                  {formatSignedMoney(row.optionRealizedPnl)}
-                </td>
-                <td className={pnlClassName(netDiv)}>{formatSignedMoney(netDiv)}</td>
-                <td className={pnlClassName(row.netDilutionOffset)}>
-                  {formatSignedMoney(row.netDilutionOffset)}
-                </td>
-                <td className={pnlClassName(row.dilutedUnitCost)}>
-                  <strong>{formatMoney(row.dilutedUnitCost)}</strong>
-                  {row.direction === "LONG" && (
-                    <button className="sim-open" aria-label={row.underlyingSymbol + " 摊薄推演"}
-                      onClick={event => {
-                        event.stopPropagation();
-                        select(row.underlyingConid);
-                      }}>推演</button>
-                  )}
-                </td>
-                <td className={pnlClassName(row.unrealizedPnl)}>
-                  {formatSignedMoney(row.unrealizedPnl)}
-                </td>
-              </tr>
-            );
-          })}
+          {rows.map(row => (
+            <tr key={row.underlyingConid} className="clickable"
+              onClick={() => onSelect(row.underlyingConid, row.underlyingSymbol)}>
+              {columns.map(column => {
+                const { className, node } = column.cell(row, select);
+                return <td key={column.id} className={[column.left ? "left" : "", className ?? ""].join(" ").trim()}>{node}</td>;
+              })}
+            </tr>
+          ))}
         </tbody>
       </table>
       {active && <DilutionPanel key={active.underlyingConid} row={active} close={() => select(null)} />}
@@ -123,6 +185,7 @@ export function App({ ledgers, selected, selectLedger }: {
 
   return (
     <div className="app-shell">
+      <aside className="app-sidebar">
       <header className="topbar">
         <div>
           {selected && <label>当前账本 <select value={selected.ledgerId}
@@ -180,6 +243,8 @@ export function App({ ledgers, selected, selectLedger }: {
             {state.syncing ? "正在请求报表，可能需要几分钟…" : coolingUntil ? `冷却中（${coolingUntil} 后）` : "同步持仓分析"}
           </button>
         </div>
+        <details className="flex-details">
+        <summary>Flex 凭证设置</summary>
         <div className="flex-queries">
           {(["analysis", "nav"] as const).map(purpose => {
             const analysis = purpose === "analysis";
@@ -212,7 +277,21 @@ export function App({ ledgers, selected, selectLedger }: {
           })}
           <p className="subtitle">净值查询仅保存配置，净值同步由 Family Fund 执行。</p>
         </div>
+        </details>
       </header>
+      <nav className="tabs">
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            className={state.activeTab === tab.id ? "tab-btn active" : "tab-btn"}
+            onClick={() => dashboardStore.setTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+      </aside>
+      <main className="app-main">
 
       <ImportPreviewModal queue={state.previewQueue} />
 
@@ -277,17 +356,6 @@ export function App({ ledgers, selected, selectLedger }: {
         </section>
       )}
 
-      <nav className="tabs">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            className={state.activeTab === tab.id ? "tab-btn active" : "tab-btn"}
-            onClick={() => dashboardStore.setTab(tab.id)}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </nav>
 
       <section className="panel">
         {state.loading && !portfolio ? (
@@ -443,6 +511,7 @@ export function App({ ledgers, selected, selectLedger }: {
           </aside>
         </div>
       )}
+      </main>
     </div>
   );
 }
