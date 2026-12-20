@@ -3,9 +3,9 @@ import type {
   EquitySyncSummary,
   FlexPurpose,
   FlexStatus,
+  ImportPreview,
   ImportRecord,
   ImportSummary,
-  ImportPreview,
   PendingImportPreview,
   PortfolioSummary,
   SymbolLedgerEvent,
@@ -38,7 +38,7 @@ export interface DashboardState extends FlexStatus {
   readonly ledgerEvents: readonly SymbolLedgerEvent[];
 }
 
-const initialState: DashboardState = {
+let state: DashboardState = {
   loading: true,
   syncing: false,
   syncingEquity: false,
@@ -67,40 +67,32 @@ const initialState: DashboardState = {
   ledgerEvents: [],
 };
 
-let state: DashboardState = initialState;
 const listeners = new Set<() => void>();
-
-function emit(): void {
-  for (const listener of listeners) {
-    listener();
-  }
-}
-
+const timers: Partial<Record<"flexCooldownUntil" | "navCooldownUntil", ReturnType<typeof setTimeout>>> = {};
 let credentialRevision = 0;
 let navCredentialRevision = 0;
-let cooldownTimer: ReturnType<typeof setTimeout> | undefined;
-let navCooldownTimer: ReturnType<typeof setTimeout> | undefined;
+let ledgerSession = "";
+
+const errMsg = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
+const jsonInit = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
 
 function patch(partial: Partial<DashboardState>): void {
-  if ("flexCooldownUntil" in partial) {
-    clearTimeout(cooldownTimer);
-    if (partial.flexCooldownUntil) {
-      const delay = Date.parse(partial.flexCooldownUntil) - Date.now();
-      cooldownTimer = setTimeout(() => patch({ flexCooldownUntil: null }), Math.max(0, delay));
-    }
-  }
-  if ("navCooldownUntil" in partial) {
-    clearTimeout(navCooldownTimer);
-    if (partial.navCooldownUntil) {
-      const delay = Date.parse(partial.navCooldownUntil) - Date.now();
-      navCooldownTimer = setTimeout(() => patch({ navCooldownUntil: null }), Math.max(0, delay));
+  for (const key of ["flexCooldownUntil", "navCooldownUntil"] as const) {
+    if (key in partial) {
+      clearTimeout(timers[key]);
+      const until = partial[key];
+      if (until) {
+        timers[key] = setTimeout(() => patch({ [key]: null }), Math.max(0, Date.parse(until) - Date.now()));
+      }
     }
   }
   state = { ...state, ...partial };
-  emit();
+  for (const listener of listeners) listener();
 }
-
-let ledgerSession = "";
 
 export function bindLedgerSession(token: string) {
   if (!token || ledgerSession) throw new Error("请刷新页面重新选择账本");
@@ -116,54 +108,45 @@ function request(url: string, init?: RequestInit) {
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const resp = await request(url, init);
   const body = (await resp.json()) as T & { error?: string };
-  if (!resp.ok) {
-    throw new Error(body.error ?? `HTTP ${resp.status}`);
-  }
+  if (!resp.ok) throw new Error(body.error ?? `HTTP ${resp.status}`);
   return body;
+}
+
+async function refreshCooldownOnError(
+  key: "flexCooldownUntil" | "navCooldownUntil",
+  flag: "syncing" | "syncingEquity",
+  revisionAtStart: number,
+  getRevision: () => number,
+  err: unknown,
+  fallback: string,
+): Promise<void> {
+  let cooldownUntil = state[key];
+  try {
+    const health = await fetchJson<FlexStatus>("/api/health");
+    cooldownUntil = health[key];
+  } catch {
+    // 健康检查失败时保留原冷却状态。
+  }
+  if (revisionAtStart !== getRevision()) {
+    patch({ [flag]: false });
+    return;
+  }
+  patch({ [flag]: false, [key]: cooldownUntil, error: errMsg(err, fallback) });
 }
 
 export const dashboardStore = {
   subscribe(listener: () => void): () => void {
     listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
+    return () => { listeners.delete(listener); };
   },
-
-  getSnapshot(): DashboardState {
-    return state;
-  },
-
-  setTab(tab: ActiveTab): void {
-    patch({ activeTab: tab });
-  },
-
-  openSimulation(conid: string, mode?: SimMode): void {
-    patch({
-      simConid: conid,
-      ...(mode ? { simMode: mode } : {}),
-    });
-  },
-
-  closeSimulation(): void {
-    patch({ simConid: null });
-  },
-
-  setSimConid(conid: string): void {
-    patch({ simConid: conid });
-  },
-
-  setSimMode(mode: SimMode): void {
-    patch({ simMode: mode });
-  },
-
-  clearNotice(): void {
-    patch({ notice: null, error: null });
-  },
-
-  closeLedger(): void {
-    patch({ selectedConid: null, selectedSymbol: null, ledgerEvents: [], ledgerLoading: false });
-  },
+  getSnapshot: (): DashboardState => state,
+  setTab: (activeTab: ActiveTab) => patch({ activeTab }),
+  openSimulation: (simConid: string, mode?: SimMode) => patch({ simConid, ...(mode ? { simMode: mode } : {}) }),
+  closeSimulation: () => patch({ simConid: null }),
+  setSimConid: (simConid: string) => patch({ simConid }),
+  setSimMode: (simMode: SimMode) => patch({ simMode }),
+  clearNotice: () => patch({ notice: null, error: null }),
+  closeLedger: () => patch({ selectedConid: null, selectedSymbol: null, ledgerEvents: [], ledgerLoading: false }),
 
   async loadInitial(): Promise<void> {
     patch({ loading: true, error: null });
@@ -189,10 +172,7 @@ export const dashboardStore = {
       });
       await this.refreshData(cutoffDate);
     } catch (err) {
-      patch({
-        loading: false,
-        error: err instanceof Error ? err.message : "加载失败",
-      });
+      patch({ loading: false, error: errMsg(err, "加载失败") });
     }
   },
 
@@ -205,65 +185,36 @@ export const dashboardStore = {
         fetchJson<{ entries: DailyCalendarEntry[] }>(`/api/calendar${qs}`),
         fetchJson<{ imports: ImportRecord[] }>("/api/imports"),
       ]);
-      patch({
-        loading: false,
-        portfolio,
-        calendar: calendarResp.entries,
-        imports: importsResp.imports,
-        error: null,
-      });
+      patch({ loading: false, portfolio, calendar: calendarResp.entries, imports: importsResp.imports, error: null });
     } catch (err) {
-      patch({
-        loading: false,
-        error: err instanceof Error ? err.message : "刷新数据失败",
-      });
+      patch({ loading: false, error: errMsg(err, "刷新数据失败") });
     }
   },
 
   async updateCutoffDate(nextDate: string): Promise<void> {
     patch({ cutoffDate: nextDate, loading: true, error: null, notice: null });
     try {
-      await fetchJson<{ cutoffDate: string | null }>("/api/settings/cutoff-date", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cutoffDate: nextDate || null }),
-      });
+      await fetchJson<{ cutoffDate: string | null }>("/api/settings/cutoff-date", jsonInit("PUT", { cutoffDate: nextDate || null }));
       await this.refreshData(nextDate);
       if (state.selectedConid && state.selectedSymbol) {
         await this.openLedger(state.selectedConid, state.selectedSymbol);
       }
       patch({
-        notice: nextDate
-          ? `已切换起始计算日为 ${nextDate} 并重算全部摊薄成本`
-          : "已清除起始日期限制，统计全部历史流水",
+        notice: nextDate ? `已切换起始计算日为 ${nextDate} 并重算全部摊薄成本` : "已清除起始日期限制，统计全部历史流水",
       });
     } catch (err) {
-      patch({
-        loading: false,
-        error: err instanceof Error ? err.message : "更新起始日期失败",
-      });
+      patch({ loading: false, error: errMsg(err, "更新起始日期失败") });
     }
   },
 
   async openLedger(underlyingConid: string, underlyingSymbol: string): Promise<void> {
-    patch({
-      selectedConid: underlyingConid,
-      selectedSymbol: underlyingSymbol,
-      ledgerLoading: true,
-      ledgerEvents: [],
-      error: null,
-    });
+    patch({ selectedConid: underlyingConid, selectedSymbol: underlyingSymbol, ledgerLoading: true, ledgerEvents: [], error: null });
     const qs = state.cutoffDate ? `?cutoffDate=${encodeURIComponent(state.cutoffDate)}` : "";
     try {
-      const resp = await fetchJson<{ events: SymbolLedgerEvent[] }>(
-        `/api/symbols/${encodeURIComponent(underlyingConid)}/ledger${qs}`,
-      );
+      const resp = await fetchJson<{ events: SymbolLedgerEvent[] }>(`/api/symbols/${encodeURIComponent(underlyingConid)}/ledger${qs}`);
       patch({ ledgerLoading: false, ledgerEvents: resp.events });
     } catch (err) {
-      patch({
-        ledgerLoading: false,
-        error: err instanceof Error ? err.message : "加载标的下钻流水失败",
-      });
+      patch({ ledgerLoading: false, error: errMsg(err, "加载标的下钻流水失败") });
     }
   },
 
@@ -271,16 +222,12 @@ export const dashboardStore = {
     if (state.deleting || state.loading || state.importing || state.syncing || state.syncingEquity || state.previewQueue.length) return;
     patch({ deleting: true, notice: null, error: null });
     try {
-      await fetchJson(`/api/imports/${record.importId}`, {
-        method: "DELETE", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sha256: record.sha256 }),
-      });
+      await fetchJson(`/api/imports/${record.importId}`, jsonInit("DELETE", { sha256: record.sha256 }));
       this.closeLedger();
-      patch({ imports: [], calendar: [], portfolio: null, loading: true,
-        notice: `已删除导入 #${record.importId}，本地原始 XML 仍保留` });
+      patch({ imports: [], calendar: [], portfolio: null, loading: true, notice: `已删除导入 #${record.importId}，本地原始 XML 仍保留` });
       await this.refreshData();
     } catch (err) {
-      patch({ error: err instanceof Error ? err.message : "删除失败" });
+      patch({ error: errMsg(err, "删除失败") });
     } finally {
       patch({ deleting: false });
     }
@@ -292,19 +239,16 @@ export const dashboardStore = {
     try {
       const queued: PendingImportPreview[] = [];
       for (const file of Array.from(files)) {
-        const xmlText = await file.text();
-        const res = await fetchJson<{ pendingId: string; preview: ImportPreview }>(
-          "/api/imports/preview",
-          { method: "POST", headers: { "Content-Type": "application/xml" }, body: xmlText },
-        );
+        const res = await fetchJson<{ pendingId: string; preview: ImportPreview }>("/api/imports/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/xml" },
+          body: await file.text(),
+        });
         queued.push({ pendingId: res.pendingId, label: file.name, preview: res.preview });
       }
       patch({ importing: false, previewQueue: [...state.previewQueue, ...queued] });
     } catch (err) {
-      patch({
-        importing: false,
-        error: err instanceof Error ? err.message : "解析 XML 失败",
-      });
+      patch({ importing: false, error: errMsg(err, "解析 XML 失败") });
     }
   },
 
@@ -313,11 +257,7 @@ export const dashboardStore = {
     if (!current) return;
     patch({ confirming: true, error: null });
     try {
-      const summary = await fetchJson<ImportSummary>("/api/imports/confirm", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pendingId: current.pendingId, overwrite }),
-      });
+      const summary = await fetchJson<ImportSummary>("/api/imports/confirm", jsonInit("POST", { pendingId: current.pendingId, overwrite }));
       await this.refreshData();
       patch({
         confirming: false,
@@ -325,7 +265,7 @@ export const dashboardStore = {
         notice: `已导入「${current.label}」：新增成交 ${summary.tradesInserted} 笔、现金流水 ${summary.cashTxInserted} 笔，覆盖更新 ${summary.tradesUpdated + summary.cashTxUpdated} 条`,
       });
     } catch (err) {
-      patch({ confirming: false, error: err instanceof Error ? err.message : "导入失败" });
+      patch({ confirming: false, error: errMsg(err, "导入失败") });
     }
   },
 
@@ -335,16 +275,12 @@ export const dashboardStore = {
     patch({ previewQueue: state.previewQueue.slice(1) });
     try {
       await request(`/api/imports/pending/${encodeURIComponent(current.pendingId)}`, { method: "DELETE" });
-    } catch {
-      // 暂存项会在服务端自动过期，忽略清理失败。
-    }
+    } catch { /* 暂存项会在服务端自动过期，忽略清理失败。 */ }
   },
 
   async saveFlexConfig(token: string, analysisQueryId: string, navQueryId: string): Promise<boolean> {
     if (state.savingPurpose || state.loading) return false;
-    const t = token.trim();
-    const aq = analysisQueryId.trim();
-    const nq = navQueryId.trim();
+    const t = token.trim(), aq = analysisQueryId.trim(), nq = navQueryId.trim();
     if (!t && !aq && !nq) {
       patch({ error: "请至少填写一项需要更新的凭证" });
       return false;
@@ -358,36 +294,19 @@ export const dashboardStore = {
     patch({ savingPurpose: updateAnalysis ? "analysis" : "nav", notice: null, error: null });
     try {
       if (updateAnalysis) {
-        const res = await fetchJson<{ flexCooldownUntil?: string | null }>("/api/settings/flex-credentials", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ purpose: "analysis", token: t, queryId: aq }),
-        });
+        const res = await fetchJson<{ flexCooldownUntil?: string | null }>("/api/settings/flex-credentials", jsonInit("PUT", { purpose: "analysis", token: t, queryId: aq }));
         credentialRevision++;
-        patch({
-          hasFlexToken: true,
-          hasFlexCredentials: true,
-          flexCooldownUntil: res.flexCooldownUntil ?? null,
-        });
+        patch({ hasFlexToken: true, hasFlexCredentials: true, flexCooldownUntil: res.flexCooldownUntil ?? null });
       }
       if (updateNav) {
-        const res = await fetchJson<{ navCooldownUntil?: string | null }>("/api/settings/flex-credentials", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ purpose: "nav", token: t, queryId: nq }),
-        });
+        const res = await fetchJson<{ navCooldownUntil?: string | null }>("/api/settings/flex-credentials", jsonInit("PUT", { purpose: "nav", token: t, queryId: nq }));
         navCredentialRevision++;
-        patch({
-          hasFlexToken: true,
-          hasNavCredentials: true,
-          navCooldownUntil: res.navCooldownUntil ?? null,
-        });
+        patch({ hasFlexToken: true, hasNavCredentials: true, navCooldownUntil: res.navCooldownUntil ?? null });
       }
-
       patch({ notice: "Flex 凭证配置已保存到本地" });
       return true;
     } catch (err) {
-      patch({ error: err instanceof Error ? err.message : "保存失败" });
+      patch({ error: errMsg(err, "保存失败") });
       return false;
     } finally {
       patch({ savingPurpose: null });
@@ -396,6 +315,7 @@ export const dashboardStore = {
 
   async syncEquity(): Promise<void> {
     if (state.syncingEquity) return;
+    const revision = navCredentialRevision;
     patch({ syncingEquity: true, error: null, notice: null });
     try {
       const summary = await fetchJson<EquitySyncSummary>("/api/sync/equity", { method: "POST" });
@@ -405,58 +325,21 @@ export const dashboardStore = {
         notice: `已同步 NAV 净清算：更新 ${summary.snapshotsUpserted} 条（最新日期 ${summary.latestReportDate ?? "--"}）`,
       });
     } catch (err) {
-      const revision = navCredentialRevision;
-      let navCooldownUntil = state.navCooldownUntil;
-      try {
-        const health = await fetchJson<FlexStatus>("/api/health");
-        navCooldownUntil = health.navCooldownUntil;
-      } catch {
-        // 健康检查失败时保留原冷却状态。
-      }
-      if (revision !== navCredentialRevision) {
-        patch({ syncingEquity: false });
-        return;
-      }
-      patch({
-        syncingEquity: false,
-        navCooldownUntil,
-        error: err instanceof Error ? err.message : "同步 NAV 失败",
-      });
+      await refreshCooldownOnError("navCooldownUntil", "syncingEquity", revision, () => navCredentialRevision, err, "同步 NAV 失败");
     }
   },
 
   async syncFlex(): Promise<void> {
+    const revision = credentialRevision;
     patch({ syncing: true, error: null, notice: null });
     try {
-      const res = await fetchJson<{ pendingId: string; preview: ImportPreview }>(
-        "/api/sync/flex/preview",
-        { method: "POST" },
-      );
+      const res = await fetchJson<{ pendingId: string; preview: ImportPreview }>("/api/sync/flex/preview", { method: "POST" });
       patch({
         syncing: false,
-        previewQueue: [
-          ...state.previewQueue,
-          { pendingId: res.pendingId, label: "Flex API 最新报表", preview: res.preview },
-        ],
+        previewQueue: [...state.previewQueue, { pendingId: res.pendingId, label: "Flex API 最新报表", preview: res.preview }],
       });
     } catch (err) {
-      const revision = credentialRevision;
-      let flexCooldownUntil = state.flexCooldownUntil;
-      try {
-        const health = await fetchJson<{ flexCooldownUntil: string | null }>("/api/health");
-        flexCooldownUntil = health.flexCooldownUntil;
-      } catch {
-        // 健康检查失败时保留原冷却状态。
-      }
-      if (revision !== credentialRevision) {
-        patch({ syncing: false });
-        return;
-      }
-      patch({
-        syncing: false,
-        flexCooldownUntil,
-        error: err instanceof Error ? err.message : "Flex 同步失败",
-      });
+      await refreshCooldownOnError("flexCooldownUntil", "syncing", revision, () => credentialRevision, err, "Flex 同步失败");
     }
   },
 };

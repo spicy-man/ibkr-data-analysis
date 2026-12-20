@@ -29,6 +29,7 @@ export interface RebalanceStoreState {
 }
 
 const STORAGE_PREFIX = "ibkr_rebalance_plans_v1:";
+const storageKey = (ledgerId: string) => `${STORAGE_PREFIX}${ledgerId || "default"}`;
 
 function makeId(prefix: string): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -38,33 +39,21 @@ function makeId(prefix: string): string {
 }
 
 function createEmptyPlan(name = "默认调仓方案"): RebalancePlanDraft {
-  return {
-    id: makeId("plan"),
-    name,
-    updatedAt: new Date().toISOString(),
-    initialCashText: "0",
-    steps: [],
-  };
+  return { id: makeId("plan"), name, updatedAt: new Date().toISOString(), initialCashText: "0", steps: [] };
 }
 
-function storageKey(ledgerId: string): string {
-  return `${STORAGE_PREFIX}${ledgerId || "default"}`;
+function fallbackState(ledgerId: string): RebalanceStoreState {
+  const plan = createEmptyPlan();
+  return { ledgerId, plans: [plan], activePlanId: plan.id };
 }
 
 function loadLedgerPlans(ledgerId: string): RebalanceStoreState {
-  const fallback = createEmptyPlan();
-  if (typeof window === "undefined") {
-    return { ledgerId, plans: [fallback], activePlanId: fallback.id };
-  }
+  if (typeof window === "undefined") return fallbackState(ledgerId);
   try {
     const raw = window.localStorage.getItem(storageKey(ledgerId));
-    if (!raw) {
-      return { ledgerId, plans: [fallback], activePlanId: fallback.id };
-    }
+    if (!raw) return fallbackState(ledgerId);
     const parsed = JSON.parse(raw) as { plans?: unknown; activePlanId?: unknown };
-    if (!Array.isArray(parsed.plans) || parsed.plans.length === 0) {
-      return { ledgerId, plans: [fallback], activePlanId: fallback.id };
-    }
+    if (!Array.isArray(parsed.plans) || parsed.plans.length === 0) return fallbackState(ledgerId);
     const plans = parsed.plans
       .filter((item): item is RebalancePlanDraft => Boolean(item && typeof item === "object" && "id" in item))
       .map((item) => ({
@@ -79,10 +68,7 @@ function loadLedgerPlans(ledgerId: string): RebalanceStoreState {
               isNewPosition: Boolean(s.isNewPosition),
               conid: typeof s.conid === "string" ? s.conid : "",
               symbol: typeof s.symbol === "string" ? s.symbol : "",
-              mode:
-                s.mode === "amount" || s.mode === "targetCost" || s.mode === "shares"
-                  ? s.mode
-                  : ("shares" as const),
+              mode: s.mode === "amount" || s.mode === "targetCost" || s.mode === "shares" ? s.mode : ("shares" as const),
               valueText: typeof s.valueText === "string" ? s.valueText : "",
               priceText: typeof s.priceText === "string" ? s.priceText : "",
               feeText: typeof s.feeText === "string" ? s.feeText : "0",
@@ -91,65 +77,42 @@ function loadLedgerPlans(ledgerId: string): RebalanceStoreState {
             }))
           : [],
       }));
-    if (plans.length === 0) {
-      return { ledgerId, plans: [fallback], activePlanId: fallback.id };
-    }
+    if (plans.length === 0) return fallbackState(ledgerId);
     const activePlanId =
       typeof parsed.activePlanId === "string" && plans.some((p) => p.id === parsed.activePlanId)
         ? parsed.activePlanId
         : plans[0]!.id;
     return { ledgerId, plans, activePlanId };
   } catch {
-    return { ledgerId, plans: [fallback], activePlanId: fallback.id };
-  }
-}
-
-function persistState(next: RebalanceStoreState): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(
-      storageKey(next.ledgerId),
-      JSON.stringify({ plans: next.plans, activePlanId: next.activePlanId }),
-    );
-  } catch {
-    // Ignore storage quota errors so planning stays usable.
+    return fallbackState(ledgerId);
   }
 }
 
 let state: RebalanceStoreState = loadLedgerPlans("default");
 const listeners = new Set<() => void>();
-
-function emit(): void {
-  for (const listener of listeners) {
-    listener();
-  }
-}
+const emit = () => { for (const listener of listeners) listener(); };
 
 function commit(next: RebalanceStoreState): void {
   state = next;
-  persistState(next);
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(storageKey(next.ledgerId), JSON.stringify({ plans: next.plans, activePlanId: next.activePlanId }));
+    } catch { /* Ignore storage quota errors so planning stays usable. */ }
+  }
   emit();
 }
 
 function updateActivePlan(updater: (plan: RebalancePlanDraft) => RebalancePlanDraft): void {
-  const now = new Date().toISOString();
-  const plans = state.plans.map((p) =>
-    p.id === state.activePlanId ? { ...updater(p), updatedAt: now } : p,
-  );
-  commit({ ...state, plans });
+  const updatedAt = new Date().toISOString();
+  commit({ ...state, plans: state.plans.map((p) => (p.id === state.activePlanId ? { ...updater(p), updatedAt } : p)) });
 }
 
 export const rebalanceStore = {
   subscribe(listener: () => void): () => void {
     listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
+    return () => { listeners.delete(listener); };
   },
-
-  getSnapshot(): RebalanceStoreState {
-    return state;
-  },
+  getSnapshot: (): RebalanceStoreState => state,
 
   ensureLedger(ledgerId: string): void {
     const normalized = ledgerId || "default";
@@ -159,18 +122,12 @@ export const rebalanceStore = {
   },
 
   selectPlan(planId: string): void {
-    if (!state.plans.some((p) => p.id === planId)) return;
-    commit({ ...state, activePlanId: planId });
+    if (state.plans.some((p) => p.id === planId)) commit({ ...state, activePlanId: planId });
   },
 
   createPlan(name?: string): void {
-    const nextIndex = state.plans.length + 1;
-    const plan = createEmptyPlan(name?.trim() || `调仓方案 ${nextIndex}`);
-    commit({
-      ...state,
-      plans: [plan, ...state.plans],
-      activePlanId: plan.id,
-    });
+    const plan = createEmptyPlan(name?.trim() || `调仓方案 ${state.plans.length + 1}`);
+    commit({ ...state, plans: [plan, ...state.plans], activePlanId: plan.id });
   },
 
   duplicateActivePlan(): void {
@@ -183,11 +140,7 @@ export const rebalanceStore = {
       updatedAt: new Date().toISOString(),
       steps: current.steps.map((s) => ({ ...s, id: makeId("step") })),
     };
-    commit({
-      ...state,
-      plans: [copy, ...state.plans],
-      activePlanId: copy.id,
-    });
+    commit({ ...state, plans: [copy, ...state.plans], activePlanId: copy.id });
   },
 
   deleteActivePlan(): void {
@@ -197,50 +150,22 @@ export const rebalanceStore = {
       return;
     }
     const remaining = state.plans.filter((p) => p.id !== state.activePlanId);
-    commit({
-      ...state,
-      plans: remaining,
-      activePlanId: remaining[0]!.id,
-    });
+    commit({ ...state, plans: remaining, activePlanId: remaining[0]!.id });
   },
 
-  renameActivePlan(name: string): void {
-    updateActivePlan((p) => ({ ...p, name }));
-  },
-
-  setInitialCash(initialCashText: string): void {
-    updateActivePlan((p) => ({ ...p, initialCashText }));
-  },
-
-  clearSteps(): void {
-    updateActivePlan((p) => ({ ...p, steps: [] }));
-  },
-
-  addStep(step: Omit<DraftRebalanceStep, "id">): void {
-    const created: DraftRebalanceStep = { ...step, id: makeId("step") };
-    updateActivePlan((p) => ({ ...p, steps: [...p.steps, created] }));
-  },
-
-  updateStep(stepId: string, patch: Partial<Omit<DraftRebalanceStep, "id">>): void {
-    updateActivePlan((p) => ({
-      ...p,
-      steps: p.steps.map((s) => (s.id === stepId ? { ...s, ...patch } : s)),
-    }));
-  },
-
-  removeStep(stepId: string): void {
-    updateActivePlan((p) => ({
-      ...p,
-      steps: p.steps.filter((s) => s.id !== stepId),
-    }));
-  },
+  renameActivePlan: (name: string) => updateActivePlan((p) => ({ ...p, name })),
+  setInitialCash: (initialCashText: string) => updateActivePlan((p) => ({ ...p, initialCashText })),
+  clearSteps: () => updateActivePlan((p) => ({ ...p, steps: [] })),
+  addStep: (step: Omit<DraftRebalanceStep, "id">) => updateActivePlan((p) => ({ ...p, steps: [...p.steps, { ...step, id: makeId("step") }] })),
+  updateStep: (stepId: string, patch: Partial<Omit<DraftRebalanceStep, "id">>) =>
+    updateActivePlan((p) => ({ ...p, steps: p.steps.map((s) => (s.id === stepId ? { ...s, ...patch } : s)) })),
+  removeStep: (stepId: string) => updateActivePlan((p) => ({ ...p, steps: p.steps.filter((s) => s.id !== stepId) })),
 
   moveStep(stepId: string, direction: "up" | "down"): void {
     updateActivePlan((p) => {
       const idx = p.steps.findIndex((s) => s.id === stepId);
-      if (idx < 0) return p;
       const targetIdx = direction === "up" ? idx - 1 : idx + 1;
-      if (targetIdx < 0 || targetIdx >= p.steps.length) return p;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= p.steps.length) return p;
       const next = [...p.steps];
       const [item] = next.splice(idx, 1);
       next.splice(targetIdx, 0, item!);
