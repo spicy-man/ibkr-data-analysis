@@ -1,20 +1,20 @@
 import type { LocalLedger } from "../../shared/src/types";
-import { DilutionPanel } from "./DilutionPanel";
+import { DilutionWorkspace } from "./DilutionPanel";
 import { useState, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { MergedPositionRow } from "../../shared/src/types";
 import { ImportPreviewModal } from "./ImportPreviewModal";
 import { formatMoney, formatQty, formatSignedMoney, pnlClassName } from "./format";
-import { dashboardStore, type ActiveTab } from "./store";
+import { dashboardStore, type ActiveTab, type SimMode } from "./store";
 
 type ColumnId =
   | "symbol" | "accounts" | "qty" | "bookCost" | "bookUnit" | "mark" | "marketValue"
-  | "stockPnl" | "optionPnl" | "netDividend" | "dilutionOffset" | "dilutedUnit" | "unrealized";
+  | "stockPnl" | "optionPnl" | "netDividend" | "dilutionOffset" | "dilutedUnit" | "zeroCost" | "unrealized";
 
 interface ColumnDef {
   id: ColumnId;
   label: string;
   left?: boolean;
-  cell: (row: MergedPositionRow, openSim: (conid: string) => void) => { className?: string; node: ReactNode };
+  cell: (row: MergedPositionRow, openSim: (conid: string, mode?: SimMode) => void) => { className?: string; node: ReactNode };
 }
 
 const netDividendOf = (row: MergedPositionRow) => String(Number(row.dividends) + Number(row.withholdingTax));
@@ -53,7 +53,7 @@ const COLUMNS: readonly ColumnDef[] = [
         <>
           <strong>{formatMoney(row.dilutedUnitCost)}</strong>
           {row.direction === "LONG" && (
-            <button className="sim-open" aria-label={row.underlyingSymbol + " 摊薄推演"}
+            <button type="button" className="sim-open" aria-label={row.underlyingSymbol + " 仓位推演"}
               onClick={event => {
                 event.stopPropagation();
                 openSim(row.underlyingConid);
@@ -62,6 +62,62 @@ const COLUMNS: readonly ColumnDef[] = [
         </>
       ),
     }),
+  },
+  {
+    id: "zeroCost", label: "零成本保留",
+    cell: (row, openSim) => {
+      const z = row.zeroCostTarget;
+      if (z.status === "sell" && z.targetShares !== null && z.deltaShares !== null) {
+        const sellQty = z.deltaShares.startsWith("-") ? z.deltaShares.slice(1) : z.deltaShares;
+        return {
+          node: (
+            <div className="zc-cell" title={`按现价 ${formatMoney(z.priceUsed)} 减仓 ${formatQty(sellQty)} 股后，摊薄总成本 ${formatMoney(z.resultingCost)}`}>
+              <strong>{formatQty(z.targetShares)} 股</strong>
+              <button type="button" className="zc-delta zc-sell" onClick={e => {
+                e.stopPropagation();
+                openSim(row.underlyingConid, "zeroCost");
+              }}>减 {formatQty(sellQty)}</button>
+            </div>
+          ),
+        };
+      }
+      if (z.status === "buy" && z.targetShares !== null && z.deltaShares !== null) {
+        return {
+          node: (
+            <div className="zc-cell" title={`已负成本，按现价 ${formatMoney(z.priceUsed)} 可加仓 ${formatQty(z.deltaShares)} 股，调整后成本 ${formatMoney(z.resultingCost)}`}>
+              <strong>{formatQty(z.targetShares)} 股</strong>
+              <button type="button" className="zc-delta zc-buy" onClick={e => {
+                e.stopPropagation();
+                openSim(row.underlyingConid, "zeroCost");
+              }}>可加 {formatQty(z.deltaShares)}</button>
+            </div>
+          ),
+        };
+      }
+      if (z.status === "already_zero" && z.targetShares !== null) {
+        return {
+          node: (
+            <div className="zc-cell" title={`当前摊薄总成本 ${formatMoney(z.resultingCost)}，无需调整`}>
+              <strong>{formatQty(z.targetShares)} 股</strong>
+              <button type="button" className="zc-delta zc-zero" onClick={e => {
+                e.stopPropagation();
+                openSim(row.underlyingConid, "zeroCost");
+              }}>已零成本</button>
+            </div>
+          ),
+        };
+      }
+      if (z.status === "unreachable") {
+        return { className: "muted", node: <span title="当前价低于真实摊薄单价，减仓无法归零">未回本</span> };
+      }
+      if (z.status === "no_price") {
+        return { className: "muted", node: "无现价" };
+      }
+      if (z.status === "short_unsupported") {
+        return { className: "muted", node: "空头不适用" };
+      }
+      return { className: "muted", node: "--" };
+    },
   },
   { id: "unrealized", label: "未实现盈亏", cell: row => ({ className: pnlClassName(row.unrealizedPnl), node: formatSignedMoney(row.unrealizedPnl) }) },
 ];
@@ -92,15 +148,15 @@ function PositionTable({
   rows,
   emptyText,
   onSelect,
+  onSimulate,
 }: {
   rows: readonly MergedPositionRow[];
   emptyText: string;
   onSelect: (conid: string, symbol: string) => void;
+  onSimulate: (conid: string, mode?: SimMode) => void;
 }) {
-  const [selected, select] = useState<string | null>(null);
   const [order, setOrder] = useState<ColumnId[]>(loadOrder);
   const [dragging, setDragging] = useState<ColumnId | null>(null);
-  const active = rows.find(row => row.underlyingConid === selected && row.direction === "LONG");
   if (rows.length === 0) {
     return <div className="empty-state">{emptyText}</div>;
   }
@@ -151,14 +207,13 @@ function PositionTable({
             <tr key={row.underlyingConid} className="clickable"
               onClick={() => onSelect(row.underlyingConid, row.underlyingSymbol)}>
               {columns.map(column => {
-                const { className, node } = column.cell(row, select);
+                const { className, node } = column.cell(row, onSimulate);
                 return <td key={column.id} className={[column.left ? "left" : "", className ?? ""].join(" ").trim()}>{node}</td>;
               })}
             </tr>
           ))}
         </tbody>
       </table>
-      {active && <DilutionPanel key={active.underlyingConid} row={active} close={() => select(null)} />}
     </div>
   );
 }
@@ -184,6 +239,7 @@ export function App({ ledgers, selected, selectLedger }: {
       : null;
 
   const [showSettings, setShowSettings] = useState(false);
+  const longPositions = (portfolio?.openPositions ?? []).filter(row => row.direction === "LONG");
   const tabs: ReadonlyArray<{ id: ActiveTab; label: string; count: number; icon: string }> = [
     { id: "open", label: "当前合并持仓", count: portfolio?.openPositions.length ?? 0, icon: "M3 12l9-8 9 8M5 10v10h14V10" },
     { id: "closed", label: "已清仓 / 纯期权", count: portfolio?.closedOrOptionOnly.length ?? 0, icon: "M4 4h16v16H4zM8 12l3 3 5-6" },
@@ -394,12 +450,14 @@ export function App({ ledgers, selected, selectLedger }: {
             rows={portfolio?.openPositions ?? []}
             emptyText="暂无当前合并持仓，请先点击右上角「导入历史 XML」。"
             onSelect={(conid, sym) => void dashboardStore.openLedger(conid, sym)}
+            onSimulate={(conid, mode) => dashboardStore.openSimulation(conid, mode)}
           />
         ) : state.activeTab === "closed" ? (
           <PositionTable
             rows={portfolio?.closedOrOptionOnly ?? []}
             emptyText="当前起始日之后没有已清仓或纯期权收益标的。"
             onSelect={(conid, sym) => void dashboardStore.openLedger(conid, sym)}
+            onSimulate={(conid, mode) => dashboardStore.openSimulation(conid, mode)}
           />
         ) : state.activeTab === "calendar" ? (
           <div className="table-wrap">
@@ -482,6 +540,17 @@ export function App({ ledgers, selected, selectLedger }: {
           </div>
         )}
       </section>}
+
+      {state.simConid && longPositions.length > 0 && (
+        <DilutionWorkspace
+          rows={longPositions}
+          selectedConid={state.simConid}
+          mode={state.simMode}
+          onSelectConid={conid => dashboardStore.setSimConid(conid)}
+          onChangeMode={mode => dashboardStore.setSimMode(mode)}
+          onClose={() => dashboardStore.closeSimulation()}
+        />
+      )}
 
       {state.selectedConid && (
         <div className="drawer-backdrop" onClick={() => dashboardStore.closeLedger()}>

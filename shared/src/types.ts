@@ -18,6 +18,24 @@ export type ImportSourceType = "manual_file" | "flex_api";
 
 export type PositionDirection = "LONG" | "SHORT" | "FLAT";
 
+export type ZeroCostStatus =
+  | "sell"
+  | "buy"
+  | "already_zero"
+  | "unreachable"
+  | "no_price"
+  | "short_unsupported"
+  | "flat";
+
+export interface ZeroCostTarget {
+  readonly status: ZeroCostStatus;
+  readonly targetShares: string | null;
+  readonly deltaShares: string | null;
+  readonly resultingCost: string | null;
+  readonly cashFlow: string | null;
+  readonly priceUsed: string | null;
+}
+
 export interface ParsedWarning {
   readonly accountId: string;
   readonly section: string;
@@ -200,6 +218,7 @@ export interface MergedPositionRow {
   readonly netDilutionOffset: string;
   readonly dilutedTotalCost: string;
   readonly dilutedUnitCost: string | null;
+  readonly zeroCostTarget: ZeroCostTarget;
   readonly openOptions: readonly PositionSnapshot[];
   readonly tradeCount: number;
   readonly cashEventCount: number;

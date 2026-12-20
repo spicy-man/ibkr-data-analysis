@@ -11,6 +11,7 @@ import type {
 } from "../../shared/src/types.js";
 
 export type ActiveTab = "open" | "closed" | "calendar" | "imports";
+export type SimMode = "single" | "batch" | "zeroCost";
 
 export interface DashboardState extends FlexStatus {
   readonly savingPurpose: FlexPurpose | null;
@@ -24,6 +25,8 @@ export interface DashboardState extends FlexStatus {
   readonly notice: string | null;
   readonly cutoffDate: string;
   readonly activeTab: ActiveTab;
+  readonly simConid: string | null;
+  readonly simMode: SimMode;
   readonly portfolio: PortfolioSummary | null;
   readonly calendar: readonly DailyCalendarEntry[];
   readonly imports: readonly ImportRecord[];
@@ -48,6 +51,8 @@ const initialState: DashboardState = {
   flexCooldownUntil: null,
   cutoffDate: "",
   activeTab: "open",
+  simConid: null,
+  simMode: "single",
   portfolio: null,
   calendar: [],
   imports: [],
@@ -117,6 +122,25 @@ export const dashboardStore = {
 
   setTab(tab: ActiveTab): void {
     patch({ activeTab: tab });
+  },
+
+  openSimulation(conid: string, mode?: SimMode): void {
+    patch({
+      simConid: conid,
+      ...(mode ? { simMode: mode } : {}),
+    });
+  },
+
+  closeSimulation(): void {
+    patch({ simConid: null });
+  },
+
+  setSimConid(conid: string): void {
+    patch({ simConid: conid });
+  },
+
+  setSimMode(mode: SimMode): void {
+    patch({ simMode: mode });
   },
 
   clearNotice(): void {
