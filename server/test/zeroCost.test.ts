@@ -4,7 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { TradeRecord } from "../../shared/src/types.ts";
 import { computePortfolioCostBasis } from "../src/engine/costBasis.ts";
-import { computeZeroCost, zeroCostPriceMatrix } from "../src/engine/zeroCost.ts";
+import { computeTargetCost, computeZeroCost, targetCostPriceMatrix, zeroCostPriceMatrix } from "../src/engine/zeroCost.ts";
 import { divDecimal, parseDecimal as d } from "../src/money.ts";
 import { parseFlexXmlFile } from "../src/parser/flexXml.ts";
 
@@ -161,4 +161,86 @@ test("基于 U0000001 / U0000002 fixture 验证持仓表 zeroCostTarget 口径�
   assert.equal(recomputedBuy, d(negNvda.zeroCostTarget.resultingCost));
   assert.ok(recomputedBuy <= 0n);
   assert.ok(-recomputedBuy < divDecimal(d("0.01") * markPrice, ONE * ONE));
+});
+
+test("目标成本保留：支持非零目标单价（减仓压低、浮盈加仓至目标、低位补仓摊薄）", () => {
+  // 1) T < P 且当前单价 > T：N=100, D=10000 ($100), P=$150, T=$50 -> 卖 50 股，留 50 股，单价恰好 $50
+  const sellToTarget = computeTargetCost({
+    quantity: d("100"),
+    dilutedTotalCost: d("10000"),
+    price: d("150"),
+    targetUnitCost: d("50"),
+  });
+  assert.equal(sellToTarget.status, "sell");
+  assert.equal(sellToTarget.deltaShares, d("-50"));
+  assert.equal(sellToTarget.targetShares, d("50"));
+  assert.equal(sellToTarget.resultingCost, d("2500"));
+
+  // 2) T < P 且当前单价 < T：N=100, D=2000 ($20), P=$150, T=$50 -> 可加 30 股，留 130 股，单价恰好 $50
+  const buyUpToTarget = computeTargetCost({
+    quantity: d("100"),
+    dilutedTotalCost: d("2000"),
+    price: d("150"),
+    targetUnitCost: d("50"),
+  });
+  assert.equal(buyUpToTarget.status, "buy");
+  assert.equal(buyUpToTarget.deltaShares, d("30"));
+  assert.equal(buyUpToTarget.targetShares, d("130"));
+  assert.equal(buyUpToTarget.resultingCost, d("6500"));
+
+  // 3) T > P 且当前单价 > T（低位补仓）：N=100, D=10000 ($100), P=$60, T=$80 -> 买 100 股，留 200 股，单价 $80
+  const avgDown = computeTargetCost({
+    quantity: d("100"),
+    dilutedTotalCost: d("10000"),
+    price: d("60"),
+    targetUnitCost: d("80"),
+  });
+  assert.equal(avgDown.status, "buy");
+  assert.equal(avgDown.deltaShares, d("100"));
+  assert.equal(avgDown.targetShares, d("200"));
+  assert.equal(avgDown.resultingCost, d("16000"));
+
+  // 4) T = P 且当前单价 > T：不可达
+  assert.equal(
+    computeTargetCost({ quantity: d("100"), dilutedTotalCost: d("10000"), price: d("80"), targetUnitCost: d("80") }).status,
+    "unreachable",
+  );
+
+  // 5) 非零目标下已达标（D/N <= T 且 P < T）：无需调整
+  assert.equal(
+    computeTargetCost({ quantity: d("100"), dilutedTotalCost: d("7000"), price: d("60"), targetUnitCost: d("80") }).status,
+    "already_zero",
+  );
+
+  // 6) targetCostPriceMatrix 7 档与 0% 档一致
+  const m = targetCostPriceMatrix({
+    quantity: d("100"),
+    dilutedTotalCost: d("10000"),
+    price: d("150"),
+    targetUnitCost: d("50"),
+  });
+  assert.equal(m.length, 7);
+  assert.deepEqual(m.find((r) => r.delta === 0n)?.result, sellToTarget);
+
+  // 7) 8 位小数边界舍入校核：确保调整后单价严格 <= targetUnitCost
+  const sellEdge = computeTargetCost({
+    quantity: d("0.05"),
+    dilutedTotalCost: d("5.05000002"),
+    price: d("105.00000040"),
+    targetUnitCost: d("100.00000040"),
+    unit: "centi",
+  });
+  assert.equal(sellEdge.status, "sell");
+  assert.ok(sellEdge.targetShares !== null && sellEdge.resultingCost !== null);
+  assert.ok(sellEdge.resultingCost * ONE <= d("100.00000040") * sellEdge.targetShares);
+
+  const buyEdge = computeTargetCost({
+    quantity: d("0.04"),
+    dilutedTotalCost: d("3.95000002"),
+    price: d("105.00000050"),
+    targetUnitCost: d("100.00000050"),
+    unit: "centi",
+  });
+  assert.ok(buyEdge.targetShares !== null && buyEdge.resultingCost !== null);
+  assert.ok(buyEdge.resultingCost * ONE <= d("100.00000050") * buyEdge.targetShares);
 });

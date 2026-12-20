@@ -401,11 +401,6 @@ body:has(.sim-modal[open]:not([data-closing])) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@container sim-workspace (inline-size >= 1060px) {
-  .sim-split-batch .sim-duo-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 
 .bento-chart-stack {
   display: flex;
