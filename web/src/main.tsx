@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import type { LocalLedger } from "../../shared/src/types";
 import { App } from "./App";
-import { bindLedgerSession, dashboardStore } from "./store";
+import { apiUrl, bindLedgerSession, dashboardStore } from "./store";
 import { rebalanceStore } from "./rebalanceStore";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/outfit";
@@ -19,7 +19,7 @@ function selectLedger(id: string) {
 }
 
 async function start() {
-  const response = await fetch("/api/ledgers");
+  const response = await fetch(apiUrl("/api/ledgers"));
   if (!response.ok) throw new Error();
   const ledgers: LocalLedger[] = await response.json();
   const selected = ledgers.find(item => item.ledgerId === sessionStorage.getItem("ledgerId"));
@@ -32,7 +32,7 @@ async function start() {
     return;
   }
   if (selected) {
-    const result = await fetch("/api/ledger-session", {
+    const result = await fetch(apiUrl("/api/ledger-session"), {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Ledger-Session": sessionStorage.getItem("ledgerSession") ?? "" },
       body: JSON.stringify({ ledgerId: selected.ledgerId }),

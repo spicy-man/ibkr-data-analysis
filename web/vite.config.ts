@@ -9,6 +9,7 @@ const API_TARGET = ["http:", "", `${LOOPBACK}:8000`].join("/");
 
 export default defineConfig({
   root: __dirname,
+  base: process.env.VITE_BASE_PATH || "/",
   plugins: [react()],
   server: {
     host: LOOPBACK,
