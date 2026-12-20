@@ -28,7 +28,7 @@ interface Components {
   accountId: string;
   quantity: bigint;
   book: bigint;
-  market: bigint;
+  market: bigint | null;
   unrealized: bigint;
   mark: string | null;
   stock: bigint;
@@ -79,7 +79,8 @@ function combine(uid: string, parts: Components[], integrity?: ImportIntegrity):
     openQty: formatDecimal(net), grossQty: formatDecimal(gross),
     bookCostTotal: formatDecimal(book), bookUnitCost: long ? formatDecimal(divDecimal(book, net)) : null,
     markPrice: parts.find(p => p.mark !== null)?.mark ?? null,
-    marketValue: formatDecimal(sum(parts, p => p.market)), unrealizedPnl: formatDecimal(sum(parts, p => p.unrealized)),
+    marketValue: parts.some(p => p.market === null) ? null : formatDecimal(sum(parts, p => p.market!)),
+    unrealizedPnl: formatDecimal(sum(parts, p => p.unrealized)),
     stockRealizedPnl: formatDecimal(stock), optionRealizedPnl: formatDecimal(option),
     dividends: formatDecimal(dividends), withholdingTax: formatDecimal(tax), stockOtherFees: formatDecimal(fees),
     totalCommissions: formatDecimal(sum(parts, p => p.commissions)), netDilutionOffset: formatDecimal(offset),
@@ -118,7 +119,8 @@ export function computePortfolioCostBasis(
       row.symbol = p.symbol;
       row.quantity += parseDecimal(p.quantity);
       row.book += parseDecimal(p.costBasisMoney);
-      row.market += parseDecimal(p.marketValue);
+      if (p.marketValue === null) row.market = null;
+      else if (row.market !== null) row.market += parseDecimal(p.marketValue);
       row.unrealized += parseDecimal(p.fifoPnlUnrealized);
       row.mark = p.markPrice;
     }
@@ -160,7 +162,7 @@ export function computePortfolioCostBasis(
     }
     const rows = [...parts].map(([uid, items]) => combine(uid, items, proof));
     const sortBy = (field: "marketValue" | "netDilutionOffset") => (a: MergedPositionRow, b: MergedPositionRow) => {
-      const diff = absDecimal(parseDecimal(b[field])) - absDecimal(parseDecimal(a[field]));
+      const diff = absDecimal(parseDecimal(b[field] ?? "0")) - absDecimal(parseDecimal(a[field] ?? "0"));
       return diff > ZERO ? 1 : diff < ZERO ? -1 : a.underlyingConid.localeCompare(b.underlyingConid);
     };
     const open = rows.filter(r => r.grossQty !== "0").sort(sortBy("marketValue"));
@@ -170,7 +172,8 @@ export function computePortfolioCostBasis(
     return {
       cutoffDate, asOfDate: aligned ? date : null, version, status, integrity: proof, accounts: [],
       openPositions: open, closedOrOptionOnly: closed,
-      totalBookCost: total(p => p.book), totalMarketValue: total(p => p.market), totalUnrealizedPnl: total(p => p.unrealized),
+      totalBookCost: total(p => p.book), totalMarketValue: rows.some(r => r.marketValue === null) ? null : total(p => p.market!),
+      totalUnrealizedPnl: total(p => p.unrealized),
       totalStockRealizedPnl: total(p => p.stock), totalOptionRealizedPnl: total(p => p.option),
       totalDividends: total(p => p.dividends), totalWithholdingTax: total(p => p.tax), totalStockOtherFees: total(p => p.fees),
       totalDilutedCost: aligned && status === "ready" && open.every(r => r.dilutedTotalCost !== null)
@@ -183,7 +186,7 @@ export function computePortfolioCostBasis(
   return { ...summarize(groups, integrity), accounts: groups.map(g => {
     const own = g.own;
     const proof = own && integrity ? {
-      ...integrity, mergeIssues: [], coverage: [own], unavailable: !g.date, commonDate: g.date, status: own.status,
+      ...integrity, mergeIssues: [], coverage: [own], unavailable: !g.date || !!integrity.legacy, commonDate: g.date, status: own.status,
       snapshotDates: g.date ? { [g.accountId]: g.date } : {},
       issues: [...own.issues, ...own.symbolIssues.map(i => i.conid + " · " + i.reason)],
     } : undefined;

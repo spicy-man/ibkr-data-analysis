@@ -41,7 +41,7 @@ export interface PositionSnapshot {
   readonly costBasisMoney: string;
   readonly costBasisPrice: string;
   readonly markPrice: string;
-  readonly marketValue: string;
+  readonly marketValue: string | null;
   readonly fifoPnlUnrealized: string;
   readonly currency: string;
   readonly putCall: string | null;
@@ -231,7 +231,7 @@ export interface MergedPositionRow {
   readonly bookCostTotal: string;
   readonly bookUnitCost: string | null;
   readonly markPrice: string | null;
-  readonly marketValue: string;
+  readonly marketValue: string | null;
   readonly unrealizedPnl: string;
   readonly stockRealizedPnl: string;
   readonly optionRealizedPnl: string;
@@ -248,6 +248,7 @@ export interface MergedPositionRow {
 }
 
 export interface ImportIntegrity {
+  readonly legacy?: boolean;
   readonly mergeIssues: readonly string[];
   readonly version: string;
   readonly status: CalculationStatus;

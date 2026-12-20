@@ -45,7 +45,7 @@ export function reconcile(archives: Archive[], stored: StoredEvidence, summary: 
         check(s.to ?? "", importId, "", s.section, "隔离", count(s.isolated), count(r?.isolated));
         if (s.duplicates || r?.duplicates)
           check(s.to ?? "", importId, "", s.section, "报表内去重", count(s.duplicates), count(r?.duplicates));
-        if (r?.status !== s.status || r.snapshotDate !== s.snapshotDate) issues.push(accountId + " #" + importId + " " + s.section + " 区段状态不一致");
+        if (r?.status !== s.status || r.snapshotDate !== s.snapshotDate) issues.push(accountId + " #" + importId + " " + s.section + " 区段状态不一致 · " + (s.from ?? "?") + " 至 " + (s.to ?? "?"));
         if (s.section !== "OpenPositions") received += r?.accepted ?? 0;
       }
       if (recorded.length) issues.push(accountId + " #" + importId + " 存在归档外区段");

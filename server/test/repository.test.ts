@@ -414,3 +414,22 @@ test("跨期更正隔离不能放行原期间同号交易", () => {
     assert.match(result.integrity!.issues.join(), /跨期更正/);
   });
 });
+
+test("副本缺档、分户越界、版本混杂或更正策略不明均失败，不留残缺副本", () => {
+  for (const fault of ["missing","scope","mixed","overwrite"]) withRepo((repo,dir) => {
+    repo.importFlexXml(sample);
+    repo.importFlexXml(sample.replace('amount="10.00"', 'amount="20.00"'),"manual_file",{overwrite:false});
+    const db = new DatabaseSync(path.join(dir,"ibkr.db"));
+    db.exec("DELETE FROM snapshot_dates; DELETE FROM report_state WHERE import_id=1");
+    if (fault !== "mixed") db.exec("DELETE FROM report_state");
+    if (fault === "missing") fs.unlinkSync(repo.listImports()[0]!.filePath!);
+    if (fault === "scope") db.exec(`UPDATE raw_xml_imports SET account_ids_json='["U0000002"]'`);
+    if (fault === "overwrite") db.exec("DELETE FROM app_settings WHERE key='import_overwrite:2'");
+    db.close();
+    if (fault === "scope") assert.equal(repo.readActivity().integrity?.coverage.length,2);
+    const before = repo.readActivity();
+    assert.throws(() => repo.previewRecovery(null),fault);
+    assert.deepEqual(repo.readActivity(),before);
+    assert.ok(!fs.readdirSync(dir).some(name => name.startsWith("review-")));
+  });
+});

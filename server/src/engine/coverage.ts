@@ -126,7 +126,7 @@ export function assessCoverage(
   }
   issues.push(...mergeIssues);
   return {
-    version, coverage, mergeIssues, issues: [...new Set(issues)], commonDate,
+    legacy, version, coverage, mergeIssues, issues: [...new Set(issues)], commonDate,
     status: legacy || coverage.some(a => a.status === "review") ? "review" : issues.length || !commonDate ? "incomplete" : "ready",
     unavailable: legacy || coverage.some(a => !a.asOfDate),
     snapshotDates: Object.fromEntries([...anchors].map(([id,a]) => [id,a.date])),

@@ -1,3 +1,4 @@
+import { IssueList } from "./IssueList";
 import { ReconciliationPanel } from "./ReconciliationPanel";
 import { canSimulate } from "../../shared/src/types";
 import { formatDecimal, parseDecimal } from "../../server/src/money";
@@ -61,7 +62,7 @@ function PositionTable({
               >
                 <td className="left symbol-cell">
                   {row.underlyingSymbol} · {row.underlyingConid}
-                  <div className="muted">{statusName[row.status]} {row.reasons.join("，")}</div>
+                  <div className="muted">{statusName[row.status]} <IssueList issues={row.reasons} /></div>
                   <span className={dirClass}>{row.direction}</span>
                   {row.openOptions.length > 0 && (
                     <span className="badge badge-opt">{row.openOptions.length} 期权腿</span>
@@ -240,9 +241,9 @@ export function App({ ledgers, selected, selectLedger }: {
         </div>
       )}
 
-      {portfolio && <CalculationInfo summary={portfolio} />}
+      {portfolio && !portfolio.integrity?.legacy && <CalculationInfo summary={portfolio} />}
       {portfolio && <ReconciliationPanel key={portfolio.version} summary={portfolio} />}
-      {portfolio && (
+      {portfolio && !portfolio.integrity?.legacy && (
         <section className="kpi-grid">
           <div className="kpi-card">
             <div className="kpi-label">在手账面总成本</div>
@@ -301,7 +302,7 @@ export function App({ ledgers, selected, selectLedger }: {
         {state.loading && !portfolio ? (
           <div className="empty-state">正在加载本地账本...</div>
         ) : state.unavailable && (state.activeTab === "open" || state.activeTab === "closed") ? (
-          <div role="alert" className="empty-state">缺少可信持仓快照，暂不判断清仓。{state.unavailable.issues.join("；")}</div>
+          <div role="alert" className="empty-state">缺少可信持仓快照，暂不判断清仓。请查看上方{state.unavailable.legacy ? "副本预览" : "分户结果"}。</div>
         ) : state.activeTab === "open" ? (
           <PositionTable key={portfolio?.version}
             rows={portfolio?.openPositions ?? []}
