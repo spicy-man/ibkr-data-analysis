@@ -10,7 +10,7 @@
   margin-left: 8px;
   padding: 3px 8px;
   border-radius: 6px;
-  background: #e0f5f1;
+  background: rgba(var(--accent-rgb), 0.1);
   font-size: 12px;
 }
 .sim-open:hover, .sim-body button:hover { text-decoration: underline; }
@@ -82,8 +82,8 @@ body:has(.sim[open]) { overflow: hidden; }
 .sim-results {
   padding: 16px;
   border-radius: 12px;
-  background: #0b5b57;
-  color: #d0f3ea;
+  background: #0a4a8f;
+  color: #d6e8fb;
   font-size: 13px;
 }
 .sim-results strong { display: block; color: white; font-size: 20px; margin-top: 3px; }

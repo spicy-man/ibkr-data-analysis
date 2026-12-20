@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import type { LocalLedger } from "../../shared/src/types";
 import { App } from "./App";
 import { bindLedgerSession, dashboardStore } from "./store";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/outfit";
 import "./styles.css";
 
 const rootEl = document.getElementById("root");
