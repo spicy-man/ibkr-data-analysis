@@ -92,11 +92,18 @@ export interface SectionState {
   readonly section: "OpenPositions" | "Trades" | "CashTransactions";
   readonly status: "missing" | "invalid" | "empty" | "complete";
   readonly accepted: number;
+  readonly duplicates?: number;
   readonly isolated: number;
   readonly snapshotDate: string | null;
 }
 
 export interface ParsedFlexReport {
+  readonly missingMultipliers: readonly { accountId: string; date: string; conid: string }[];
+  readonly actions: readonly ActionEvidence[];
+  readonly legs: readonly {
+    accountId: string; tradeId: string; multiplier: string | null; strike: string | null;
+    putCall: string; pricePresent: boolean; proceedsPresent: boolean;
+  }[];
   readonly sections: readonly SectionState[];
   readonly sha256: string;
   readonly queryName: string;
@@ -157,6 +164,7 @@ export interface ImportPositionDiffItem {
 }
 
 export interface ImportPreview {
+  readonly actions?: readonly ActionEvidence[];
   readonly projected?: { keep: PortfolioSummary; overwrite?: PortfolioSummary };
   readonly sections: readonly SectionState[];
   readonly revision: string;
@@ -314,4 +322,44 @@ export interface SimulationRequest {
 export function canSimulate(row: MergedPositionRow) {
   return (row.status === "ready" || row.status === "verified") && row.direction === "LONG" &&
     row.dilutedUnitCost !== null && row.dilutedTotalCost !== null && row.openQty === row.grossQty;
+}
+
+export interface ActionEvidence {
+  accountId: string;
+  date: string | null;
+  id: string;
+  kind: string;
+  description: string;
+  conid: string;
+  newConid: string;
+  quantity: string | null;
+  ratio: string;
+  amount: string | null;
+  oldCost: string | null;
+  newCost: string | null;
+  proceeds: string | null;
+  realized: string | null;
+  issue: string | null;
+}
+
+export interface ControlLine {
+  accountId: string;
+  date: string;
+  importId: number | null;
+  conid: string;
+  event: string;
+  field: string;
+  source: string | null;
+  system: string | null;
+  difference: string | null;
+}
+
+export interface Reconciliation {
+  version: string;
+  fingerprint: string;
+  verified: boolean;
+  cutoff: string | null;
+  lines: ControlLine[];
+  issues: string[];
+  actions: (ActionEvidence & { importId: number })[];
 }

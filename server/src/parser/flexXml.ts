@@ -2,6 +2,7 @@ import { SaxesParser } from "saxes";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import type {
+  ActionEvidence,
   AssetCategory,
   CashTransactionRecord,
   ParsedFlexReport,
@@ -100,6 +101,7 @@ interface Statement {
   positions: Attributes[];
   trades: Attributes[];
   cash: Attributes[];
+  actions: Attributes[];
 }
 
 // Validate the entire document before filtering by currency, level or asset type.
@@ -129,7 +131,7 @@ function readStatements(xml: string, allowed?: readonly string[]) {
     }
     if (name === "FlexStatement") {
       if (current) invalid();
-      current = { sections: new Set(), attrs: attributes, positions: [], trades: [], cash: [] };
+      current = { sections: new Set(), attrs: attributes, positions: [], trades: [], cash: [], actions: [] };
       statements.push(current);
     }
     const id = attributes.accountId?.trim();
@@ -141,6 +143,10 @@ function readStatements(xml: string, allowed?: readonly string[]) {
     if (current && (name === "OpenPositions" || name === "Trades" || name === "CashTransactions")) {
       if (parent !== "FlexStatement" || current.sections.has(name)) invalid();
       current.sections.add(name);
+    }
+    if (name === "CorporateAction") {
+      if (!current) return invalid();
+      current.actions.push(attributes);
     }
     if (name === "OpenPosition" || name === "Trade" || name === "CashTransaction") {
       if (!current) return invalid();
@@ -157,6 +163,28 @@ function readStatements(xml: string, allowed?: readonly string[]) {
   });
   parser.write(xml).close();
   return { rootAttrs, statements };
+}
+
+function optionalNumber(raw?: string) {
+  try { return parseNumericString(raw, "evidence"); } catch { return null; }
+}
+
+function actionEvidence(a: Attributes, accountId: string): ActionEvidence {
+  let date = null;
+  try { date = parseIsoDate(a.reportDate ?? a.dateTime, "reportDate"); } catch { /* retain for review */ }
+  const id = a.transactionID?.trim() ?? "";
+  const conid = a.conid?.trim() ?? "";
+  const quantity = optionalNumber(a.quantity);
+  const invalidAmount = [a.amount,a.oldCost,a.newCost,a.proceeds,a.realizedPnl,a.fifoPnlRealized]
+    .some(value => value?.trim() && optionalNumber(value) === null);
+  const issue = invalidAmount ? "行动金额无效" : a.currency !== "USD" ? "币种缺失或非 USD，隔离" :
+    a.assetCategory === "OPT" ? (a.underlyingConid ? "调整期权，复核交割物与乘数" : "缺少 underlyingConid") :
+    a.assetCategory !== "STK" ? "资产类别缺失或不支持" :
+    !date || !id || !conid || quantity === null ? "缺少日期、交易 ID、合约或数量" : null;
+  return { accountId, date, id, conid, quantity, issue, kind: a.type?.trim() ?? "",
+    description: a.actionDescription ?? a.description ?? "", newConid: a.newConid?.trim() ?? "",
+    amount: optionalNumber(a.amount), ratio: a.ratio ?? "", oldCost: optionalNumber(a.oldCost), newCost: optionalNumber(a.newCost),
+    proceeds: optionalNumber(a.proceeds), realized: optionalNumber(a.realizedPnl ?? a.fifoPnlRealized) };
 }
 
 export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly string[], mode: "import" | "replay" = "import"): ParsedFlexReport {
@@ -185,13 +213,18 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
   const toDates: string[] = [];
   const positions: PositionSnapshot[] = [];
   const trades: TradeRecord[] = [];
+  const actions: ActionEvidence[] = [];
+  const missingMultipliers: ParsedFlexReport["missingMultipliers"][number][] = [];
+  const legs: ParsedFlexReport["legs"][number][] = [];
   const cashTransactions: CashTransactionRecord[] = [];
   const warnings: ParsedWarning[] = [];
   const sections: SectionState[] = [];
   const seen = new Map<string, string>();
+  let duplicates = 0;
   function addUnique<T>(target: T[], key: string, row: T) {
     const value = JSON.stringify(row);
     if (seen.has(key)) {
+      duplicates++;
       if (seen.get(key) !== value) throw new ReportConflict("同一报表存在冲突记录，请核对后重新导入");
       return;
     }
@@ -213,6 +246,7 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
       accountIds.push(accountId);
     }
 
+    for (const a of statement.actions) actions.push(actionEvidence(a, accountId));
     const stmtFrom = parseIsoDate(stmtAttrs.fromDate, "fromDate", false);
     const stmtTo = parseIsoDate(stmtAttrs.toDate, "toDate", false);
     if (stmtFrom) fromDates.push(stmtFrom);
@@ -234,6 +268,7 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
       warnings.push({ accountId, section, affectedConid, statementIndex, reason: error.message, symbol: attrs.symbol || null,
         currency: attrs.currency || null, rawId: (section === "Trades" ? attrs.tradeID : section === "CashTransactions" ? attrs.transactionID : attrs.conid)?.trim() || null });
     }
+    duplicates = 0;
     for (const attrs of statement.positions) {
       try {
         const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();
@@ -294,6 +329,8 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
         );
 
         if (stmtTo && snapshotDate > stmtTo) throw new FlexParseError("reportDate 晚于 toDate");
+        if (category === "OPT" && !attrs.multiplier?.trim())
+          missingMultipliers.push({ accountId, date: snapshotDate, conid });
         const defaultMult = category === "OPT" ? "100" : "1";
         const strikeRaw = (attrs.strike ?? "").trim();
         addUnique(positions, JSON.stringify(["position", accountId, snapshotDate, conid]), {
@@ -319,6 +356,8 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
       } catch (error) { isolate(error, attrs, "OpenPositions"); }
     }
 
+    const duplicatePositions = duplicates;
+    duplicates = 0;
     for (const attrs of statement.trades) {
       try {
         const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();
@@ -392,6 +431,9 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
 
         if (!rawTradeId) throw new FlexParseError("缺少 tradeID，待核");
         const tradeId = rawTradeId;
+        if (category === "OPT") legs.push({ accountId, tradeId, multiplier: optionalNumber(attrs.multiplier),
+          strike: optionalNumber(attrs.strike), putCall: attrs.putCall?.trim().toUpperCase() ?? "",
+          pricePresent: !!attrs.tradePrice?.trim(), proceedsPresent: !!attrs.proceeds?.trim() });
         addUnique(trades, JSON.stringify(["trades", accountId, tradeId]), {
           tradeId,
           accountId: rowAccount,
@@ -416,6 +458,8 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
       } catch (error) { isolate(error, attrs, "Trades"); }
     }
 
+    const duplicateTrades = duplicates;
+    duplicates = 0;
     for (const attrs of statement.cash) {
       try {
         const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();
@@ -498,7 +542,7 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
       if (snapshotDate && sections.some(s => s.accountId === accountId && s.snapshotDate === snapshotDate))
         throw new FlexParseError("同一分户同日存在多份持仓区段");
       sections.push({ accountId, from: stmtFrom, to: stmtTo, section, status, accepted,
-        isolated: issues.length, snapshotDate });
+        duplicates: [duplicatePositions, duplicateTrades, duplicates][index], isolated: issues.length, snapshotDate });
       if (section === "OpenPositions" && !snapshotDate) positions.length = start[0]!;
     }
   }
@@ -514,7 +558,7 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
   }
 
   return {
-    sections,
+    missingMultipliers, actions, legs, sections,
     sha256,
     queryName,
     generatedAt,

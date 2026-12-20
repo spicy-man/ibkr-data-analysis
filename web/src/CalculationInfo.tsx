@@ -2,7 +2,7 @@ import type { PortfolioSummary } from "../../shared/src/types";
 import { formatMoney } from "./format";
 
 export const statusName = {
-  ready: "可核算 · 尚未独立对账", verified: "已核对", incomplete: "不完整", review: "待核",
+  ready: "可核算", verified: "已核对", incomplete: "不完整", review: "待核",
 };
 
 export function CalculationInfo({ summary, preview = false }: { summary: PortfolioSummary; preview?: boolean }) {

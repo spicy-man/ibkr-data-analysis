@@ -356,3 +356,11 @@ tbody tr.clickable:hover {
   padding: 8px;
   border-radius: 6px;
 }
+
+.reconciliation {
+  padding: 12px 16px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.reconciliation .toolbar { margin: 6px 0; }
+.reconciliation .table-wrap { max-height: 52vh; }
