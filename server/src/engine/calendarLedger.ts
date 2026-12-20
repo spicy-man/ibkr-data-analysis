@@ -1,6 +1,4 @@
-import type { ActivitySnapshot } from "../db/analysisRepository.ts";
 import type {
-  RecoveryDashboard,
   CashTransactionRecord,
   DailyCalendarEntry,
   SymbolLedgerEvent,
@@ -158,44 +156,4 @@ export function buildSymbolLedger(
       : b.eventId.localeCompare(a.eventId),
   );
   return events;
-}
-
-export function calendarBySnapshot(data: ActivitySnapshot, cutoff: string | null) {
-  const { trades, cash, integrity } = data;
-  const included = (account: string, date: string) => date <= (integrity?.snapshotDates[account] ?? "");
-  return {
-    entries: buildDailyCalendar(trades.filter(t => included(t.accountId, t.tradeDate)),
-      cash.filter(c => included(c.accountId, c.reportDate)), cutoff),
-    excluded: buildDailyCalendar(trades.filter(t => !included(t.accountId, t.tradeDate)),
-      cash.filter(c => !included(c.accountId, c.reportDate)), cutoff),
-  };
-}
-
-// Materialize the drill-down before the temporary database is removed.
-// Bucket once so opening a symbol never needs another replay or a live lookup.
-export function recoveryDetails(data: ActivitySnapshot, cutoff: string | null): RecoveryDashboard["recovery"] {
-  const { entries, excluded } = calendarBySnapshot(data, cutoff);
-  function byContract<T extends { underlyingConid: string | null }>(rows: T[]) {
-    const groups = new Map<string, T[]>();
-    for (const row of rows) {
-      const id = row.underlyingConid;
-      if (!id) continue;
-      if (!groups.has(id)) groups.set(id, []);
-      groups.get(id)!.push(row);
-    }
-    return groups;
-  }
-  const trades = byContract(data.trades);
-  const cash = byContract(data.cash);
-  const ids = new Set([...trades.keys(), ...cash.keys()]);
-  return {
-    calendar: [...entries, ...excluded.map(day => ({ ...day, excluded: true }))]
-      .sort((a,b) => b.eventDate.localeCompare(a.eventDate)),
-    ledgers: [...ids].map(underlyingConid => ({
-      underlyingConid,
-      events: buildSymbolLedger(underlyingConid, trades.get(underlyingConid) ?? [], cash.get(underlyingConid) ?? [], cutoff)
-        .map(event => event.eventDate <= (data.integrity?.snapshotDates[event.accountId] ?? "")
-          ? event : { ...event, excluded: true }),
-    })),
-  };
 }

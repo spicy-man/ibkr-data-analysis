@@ -1,5 +1,3 @@
-import { ActionDetail } from "./ReconciliationPanel";
-import { CalculationInfo } from "./CalculationInfo";
 import { useState } from "react";
 import type { ImportCalendarDay, ImportPositionDiffItem, PendingImportPreview } from "../../shared/src/types";
 import { dashboardStore } from "./store";
@@ -61,11 +59,11 @@ function PosList({ title, items }: { title: string; items: readonly ImportPositi
 }
 
 function PreviewBody({ item, remaining }: { item: PendingImportPreview; remaining: number }) {
-  const [overwrite, setOverwrite] = useState<boolean>();
+  const [overwrite, setOverwrite] = useState(false);
   const p = item.preview;
   const dayMap = new Map(p.calendar.map((d) => [d.date, d]));
-  const hasChanges = !p.alreadyImported && p.trades.changed + p.cashTransactions.changed + p.sameDayChanges.length > 0;
-  const projection = overwrite ? p.projected?.overwrite : p.projected?.keep;
+  const hasChanges = p.trades.changed + p.cashTransactions.changed > 0;
+  const nothingNew = p.trades.new + p.cashTransactions.new === 0 && !hasChanges;
 
   return (
     <div className="modal-backdrop">
@@ -78,9 +76,7 @@ function PreviewBody({ item, remaining }: { item: PendingImportPreview; remainin
         {p.warnings.filter(w => w.section === "FlexStatement").map(w =>
           <div role="alert" className="banner banner-info" key={w.accountId}>{w.reason} · {w.accountId}</div>)}
         {p.alreadyImported && <div className="banner banner-info">这份报文（SHA-256 相同）已经导入过，确认也不会产生变化。</div>}
-        {projection && (!hasChanges || overwrite !== undefined) && <>
-          <h3>确认后的核算预览</h3><CalculationInfo summary={projection} preview />
-        </>}
+        {nothingNew && !p.alreadyImported && <div className="banner banner-info">没有新增数据，内容与本地一致。</div>}
 
         <div className="prev-stats">
           <div>成交：新增 <strong>{p.trades.new}</strong> · 已存在 {p.trades.unchanged} · 内容变化 <strong>{p.trades.changed}</strong></div>
@@ -123,27 +119,20 @@ function PreviewBody({ item, remaining }: { item: PendingImportPreview; remainin
                 </li>
               ))}
             </ul>
-            {p.sameDayChanges.map(day => <p key={day}>{day} · 覆盖将整组替换当日持仓，包括移除未列出的合约。</p>)}
-            <label><input type="radio" name="decision" checked={overwrite === false} onChange={() => setOverwrite(false)} />保留冲突的原记录</label>
-            <label><input type="radio" name="decision" checked={overwrite === true} onChange={() => setOverwrite(true)} />覆盖全部冲突记录</label>
+            <label>
+              <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />{" "}
+              用新数据覆盖这些已有记录（会改动历史盈亏，默认不覆盖）
+            </label>
           </div>
         )}
 
-        {!!p.actions?.length && <strong>公司行动 · 仅供人工复核</strong>}
-        {p.actions?.map((a,i) => <ActionDetail key={i} action={a} />)}
-        {p.sections.map((s, index) => <div className="muted" key={index}>
-          {s.accountId} · {s.section} · {({ missing: "未提供", empty: "明确为空", invalid: "待核", complete: "有效" })[s.status]}
-          {s.snapshotDate && " · " + s.snapshotDate} · 解析 {s.accepted} · 隔离 {s.isolated}
-        </div>)}
-        {p.warnings.filter(w => w.section !== "FlexStatement").map((w, i) =>
-          <div className="muted" key={i}>{w.accountId} · {w.symbol} · {w.section} · {w.reason}</div>)}
+        {p.warnings.length > 0 && <div className="muted">解析告警 {p.warnings.length} 条（已隔离，未混算）</div>}
 
         <div className="modal-actions">
           <button className="btn" onClick={() => void dashboardStore.skipPreview()}>取消 / 跳过</button>
           <button
             className="btn btn-primary"
-            disabled={hasChanges && overwrite === undefined}
-            onClick={() => void dashboardStore.confirmPreview(overwrite === true)}
+            onClick={() => void dashboardStore.confirmPreview(overwrite)}
           >
             确认导入
           </button>

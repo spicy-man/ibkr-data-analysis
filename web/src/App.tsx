@@ -1,8 +1,3 @@
-import { IssueList } from "./IssueList";
-import { ReconciliationPanel } from "./ReconciliationPanel";
-import { canSimulate } from "../../shared/src/types";
-import { formatDecimal, parseDecimal } from "../../server/src/money";
-import { CalculationInfo, statusName } from "./CalculationInfo";
 import type { LocalLedger } from "../../shared/src/types";
 import { DilutionPanel } from "./DilutionPanel";
 import { useState, useRef, useSyncExternalStore } from "react";
@@ -15,15 +10,13 @@ function PositionTable({
   rows,
   emptyText,
   onSelect,
-  allowSimulation,
 }: {
-  allowSimulation: boolean;
   rows: readonly MergedPositionRow[];
   emptyText: string;
   onSelect: (conid: string, symbol: string) => void;
 }) {
   const [selected, select] = useState<string | null>(null);
-  const active = allowSimulation && rows.find(row => row.underlyingConid === selected && canSimulate(row));
+  const active = rows.find(row => row.underlyingConid === selected && row.direction === "LONG");
   if (rows.length === 0) {
     return <div className="empty-state">{emptyText}</div>;
   }
@@ -34,7 +27,7 @@ function PositionTable({
           <tr>
             <th className="left">标的 / 方向</th>
             <th className="left">账号</th>
-            <th>股数</th>
+            <th>合并股数</th>
             <th>IBKR 账面成本</th>
             <th>账面单价</th>
             <th>现价</th>
@@ -49,7 +42,7 @@ function PositionTable({
         </thead>
         <tbody>
           {rows.map((row) => {
-            const netDiv = formatDecimal(parseDecimal(row.dividends) + parseDecimal(row.withholdingTax));
+            const netDiv = String(Number(row.dividends) + Number(row.withholdingTax));
             const dirClass =
               row.direction === "LONG"
                 ? "badge badge-long"
@@ -63,15 +56,14 @@ function PositionTable({
                 onClick={() => onSelect(row.underlyingConid, row.underlyingSymbol)}
               >
                 <td className="left symbol-cell">
-                  {row.underlyingSymbol} · {row.underlyingConid}
-                  <div className="muted">{statusName[row.status]} <IssueList issues={row.reasons} /></div>
+                  {row.underlyingSymbol}
                   <span className={dirClass}>{row.direction}</span>
                   {row.openOptions.length > 0 && (
                     <span className="badge badge-opt">{row.openOptions.length} 期权腿</span>
                   )}
                 </td>
                 <td className="left muted">{row.accounts.join(" + ")}</td>
-                <td>净 {row.openQty}<br />毛 {row.grossQty}</td>
+                <td>{formatQty(row.openQty)}</td>
                 <td>{formatMoney(row.bookCostTotal)}</td>
                 <td>{formatMoney(row.bookUnitCost)}</td>
                 <td>{formatMoney(row.markPrice)}</td>
@@ -87,13 +79,12 @@ function PositionTable({
                   {formatSignedMoney(row.netDilutionOffset)}
                 </td>
                 <td className={pnlClassName(row.dilutedUnitCost)}>
-                  <strong>{formatMoney(row.dilutedUnitCost, 8)}</strong>
-                  {allowSimulation && canSimulate(row) && (
+                  <strong>{formatMoney(row.dilutedUnitCost)}</strong>
+                  {row.direction === "LONG" && (
                     <button className="sim-open" aria-label={row.underlyingSymbol + " 摊薄推演"}
                       onClick={event => {
                         event.stopPropagation();
-                        void dashboardStore.validateSimulation(row.underlyingConid, "single")
-                          .then(ok => { if (ok) select(row.underlyingConid); });
+                        select(row.underlyingConid);
                       }}>推演</button>
                   )}
                 </td>
@@ -118,21 +109,14 @@ export function App({ ledgers, selected, selectLedger }: {
   const state = useSyncExternalStore(dashboardStore.subscribe, dashboardStore.getSnapshot);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const portfolio = state.portfolio;
-  const recovered = !!portfolio?.recovery;
-  const separate = !!portfolio?.accounts.length && !portfolio.asOfDate;
-  const groups = separate ? portfolio.accounts : [];
-  const count = (field: "openPositions" | "closedOrOptionOnly") => {
-    if (!portfolio || (separate && !groups.some(a => a.asOfDate))) return "待核";
-    return separate ? groups.reduce((n, a) => n + a[field].length, 0) : portfolio[field].length;
-  };
   const coolingUntil =
     state.flexCooldownUntil && Date.parse(state.flexCooldownUntil) > Date.now()
       ? new Date(state.flexCooldownUntil).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
       : null;
 
   const tabs: ReadonlyArray<{ id: ActiveTab; label: string }> = [
-    { id: "open", label: `${separate ? "分户持仓" : "当前合并持仓"} (${count("openPositions")})` },
-    { id: "closed", label: `已清仓 / 纯期权 (${count("closedOrOptionOnly")})` },
+    { id: "open", label: `当前合并持仓 (${portfolio?.openPositions.length ?? 0})` },
+    { id: "closed", label: `已清仓 / 纯期权 (${portfolio?.closedOrOptionOnly.length ?? 0})` },
     { id: "calendar", label: `日历流水 (${state.calendar.length})` },
     { id: "imports", label: `导入记录 (${state.imports.length})` },
   ];
@@ -155,10 +139,10 @@ export function App({ ledgers, selected, selectLedger }: {
 
         <div className="toolbar">
           <div className="control-group">
-            <label htmlFor="cutoff-date">起始计算日{recovered && "（仅本页）"}</label>
+            <label htmlFor="cutoff-date">起始计算日</label>
             <input
               id="cutoff-date"
-              type="date" disabled={!portfolio || state.deleting || state.loading || state.confirming || !!state.previewQueue.length}
+              type="date" disabled={state.deleting}
               value={state.cutoffDate}
               onChange={(e) => {
                 void dashboardStore.updateCutoffDate(e.target.value);
@@ -179,7 +163,7 @@ export function App({ ledgers, selected, selectLedger }: {
           />
           <button
             className="btn"
-            disabled={!portfolio || recovered || state.importing || state.deleting}
+            disabled={state.importing || state.deleting}
             onClick={() => fileInputRef.current?.click()}
           >
             {state.importing ? "导入中..." : "导入历史 XML"}
@@ -187,7 +171,7 @@ export function App({ ledgers, selected, selectLedger }: {
 
           <button
             className="btn btn-primary"
-            disabled={!portfolio || recovered || state.deleting || !!state.savingPurpose || state.syncing || !state.hasFlexCredentials || coolingUntil !== null}
+            disabled={state.deleting || !!state.savingPurpose || state.syncing || !state.hasFlexCredentials || coolingUntil !== null}
             title={coolingUntil ? `IBKR 限流冷却中，${coolingUntil} 后可再试` : state.hasFlexCredentials ? "从 IBKR Flex 拉取最新报文并预览" : "请先填写 Flex 凭证"}
             onClick={() => {
               void dashboardStore.syncFlex();
@@ -250,20 +234,7 @@ export function App({ ledgers, selected, selectLedger }: {
         </div>
       )}
 
-      {recovered && <div className="banner banner-info">
-        <span>本地归档只读副本 · 原库未切换。持仓、日历和个股明细均来自本次重建，暂停导入、推演和确认。</span>
-        <button className="btn" onClick={() => void dashboardStore.refreshData()}>重新读取</button>
-      </div>}
-      {portfolio && <CalculationInfo summary={portfolio} />}
-      {portfolio && !recovered && <ReconciliationPanel key={portfolio.version} summary={portfolio} />}
-      {separate && <div className="kpi-grid">
-        {groups.map(a => <div className="kpi-card" key={a.accountId}>
-          <div className="kpi-label">{a.accountId} · {a.asOfDate ?? "缺少快照"} · 股票账面成本</div>
-          <div className="kpi-value">{formatMoney(a.totalBookCost)}</div>
-          <div className="kpi-sub">市值 {formatMoney(a.totalMarketValue)} · 摊薄成本 {formatMoney(a.totalDilutedCost)}</div>
-        </div>)}
-      </div>}
-      {portfolio && !separate && (
+      {portfolio && (
         <section className="kpi-grid">
           <div className="kpi-card">
             <div className="kpi-label">在手账面总成本</div>
@@ -274,7 +245,7 @@ export function App({ ledgers, selected, selectLedger }: {
             <div className="kpi-label">在手真实摊薄总成本</div>
             <div className="kpi-value">{formatMoney(portfolio.totalDilutedCost)}</div>
             <div className="kpi-sub">
-              {portfolio.cutoffDate ? `自 ${portfolio.cutoffDate} 起摊薄` : "按已导入区间摊薄"}
+              {portfolio.cutoffDate ? `自 ${portfolio.cutoffDate} 起摊薄` : "全历史流水摊薄"}
             </div>
           </div>
           <div className="kpi-card">
@@ -321,23 +292,16 @@ export function App({ ledgers, selected, selectLedger }: {
       <section className="panel">
         {state.loading && !portfolio ? (
           <div className="empty-state">正在加载本地账本...</div>
-        ) : !portfolio ? (
-          <div role="alert" className="empty-state">账本数据不可用，请检查后重试。
-            <button className="btn" onClick={() => void dashboardStore.loadInitial()}>重新加载</button>
-          </div>
-        ) : state.activeTab === "open" || state.activeTab === "closed" ? (
-          separate ? groups.map(a => <section key={a.accountId} className="account-positions">
-            <h3>{a.accountId} · {a.asOfDate ? "截至 " + a.asOfDate : "持仓未知"}</h3>
-            {!a.asOfDate ? <p>缺少有效快照，暂不判断清仓。</p> :
-              <PositionTable allowSimulation={false}
-                rows={state.activeTab === "open" ? a.openPositions : a.closedOrOptionOnly}
-                emptyText={state.activeTab === "open" ? "本户无在手股票。" : "本户无已清仓或纯期权标的。"}
-                onSelect={(conid, sym) => void dashboardStore.openLedger(conid, sym, a.accountId)}
-              />}
-          </section>) : <PositionTable key={portfolio.version + state.activeTab}
-            allowSimulation={!recovered}
-            rows={state.activeTab === "open" ? portfolio.openPositions : portfolio.closedOrOptionOnly}
-            emptyText={state.activeTab === "open" ? "暂无当前合并持仓。" : "当前起始日之后没有已清仓或纯期权收益标的。"}
+        ) : state.activeTab === "open" ? (
+          <PositionTable
+            rows={portfolio?.openPositions ?? []}
+            emptyText="暂无当前合并持仓，请先点击右上角「导入历史 XML」。"
+            onSelect={(conid, sym) => void dashboardStore.openLedger(conid, sym)}
+          />
+        ) : state.activeTab === "closed" ? (
+          <PositionTable
+            rows={portfolio?.closedOrOptionOnly ?? []}
+            emptyText="当前起始日之后没有已清仓或纯期权收益标的。"
             onSelect={(conid, sym) => void dashboardStore.openLedger(conid, sym)}
           />
         ) : state.activeTab === "calendar" ? (
@@ -358,8 +322,8 @@ export function App({ ledgers, selected, selectLedger }: {
               </thead>
               <tbody>
                 {state.calendar.map((entry) => (
-                  <tr key={entry.eventDate + String(entry.excluded)}>
-                    <td className="left"><strong>{entry.eventDate}</strong>{entry.excluded && " · 缺少快照或晚于分户快照，未计入"}</td>
+                  <tr key={entry.eventDate}>
+                    <td className="left"><strong>{entry.eventDate}</strong></td>
                     <td>{entry.tradeCount}</td>
                     <td className={pnlClassName(entry.stockRealizedPnl)}>
                       {formatSignedMoney(entry.stockRealizedPnl)}
@@ -375,7 +339,7 @@ export function App({ ledgers, selected, selectLedger }: {
                       {formatSignedMoney(entry.withholdingTax)}
                     </td>
                     <td className={pnlClassName(entry.interest)}>
-                      {formatSignedMoney(formatDecimal(parseDecimal(entry.interest) + parseDecimal(entry.otherFees)))}
+                      {formatSignedMoney(String(Number(entry.interest) + Number(entry.otherFees)))}
                     </td>
                     <td className="left muted">{entry.symbols.join(", ")}</td>
                   </tr>
@@ -407,7 +371,7 @@ export function App({ ledgers, selected, selectLedger }: {
                     </td>
                     <td className="left muted">{imp.importedAt.slice(0, 19).replace("T", " ")}</td>
                     <td>
-                      <button className="btn neg" disabled={recovered || state.deleting || state.loading || state.importing ||
+                      <button className="btn neg" disabled={state.deleting || state.loading || state.importing ||
                         state.syncing || state.previewQueue.length > 0} onClick={() => {
                         if (window.confirm(`删除导入 #${imp.importId}（${imp.statementFrom ?? "--"} 至 ${imp.statementTo ?? "--"}）？\n\n将删除数据库中该次导入的独有成交、现金流水及持仓快照，并按其他报表恢复重叠数据。原始 XML 会保留。此操作无法一键撤销。`)) {
                           void dashboardStore.deleteImport(imp);
@@ -440,8 +404,6 @@ export function App({ ledgers, selected, selectLedger }: {
             <div className="drawer-body">
               {state.ledgerLoading ? (
                 <div className="empty-state">加载明细中...</div>
-              ) : !state.ledgerEvents.length ? (
-                <div className="empty-state">{state.error ?? "当前区间没有该标的的成交或现金流水。"}</div>
               ) : (
                 <div className="table-wrap">
                   <table>
@@ -459,7 +421,7 @@ export function App({ ledgers, selected, selectLedger }: {
                     <tbody>
                       {state.ledgerEvents.map((ev) => (
                         <tr key={JSON.stringify([ev.accountId, ev.source, ev.eventId])}>
-                          <td className="left">{ev.eventDate}{ev.excluded && " · 未计入"}<div className="muted">{ev.accountId}</div></td>
+                          <td className="left">{ev.eventDate}<div className="muted">{ev.accountId}</div></td>
                           <td className="left">{ev.category}</td>
                           <td className="left">
                             {ev.symbol} <span className="muted">{ev.description}</span>

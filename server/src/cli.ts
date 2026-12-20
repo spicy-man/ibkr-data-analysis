@@ -3,8 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isValidIsoDate, loadConfig, loadDotEnv } from "./config.ts";
 import { openLocalRepository, readLedgers } from "./db/local.ts";
-import { FlexParseError } from "./parser/flexXml.ts";
-import { summarizeActivity } from "./engine/costBasis.ts";
+import { computePortfolioCostBasis } from "./engine/costBasis.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
@@ -28,19 +27,17 @@ const repo = openLocalRepository(config, ledger ? { kind: "ledger", ...ledger } 
 
 try {
   if (command === "import") {
-    const overwrite = args[0] === "--overwrite" ? true : args[0] === "--keep" ? false : undefined;
-    if (overwrite !== undefined) args.shift();
     if (args.length === 0) {
-      console.error("Usage: node server/src/cli.ts import [--keep|--overwrite] <file1.xml> [file2.xml ...]");
+      console.error("Usage: node server/src/cli.ts import <file1.xml> [file2.xml ...]");
       process.exitCode = 1;
     } else {
       // Check the exact bytes that will be imported before archiving any file.
-      const batch = args.map(file => fs.readFileSync(file));
-      for (const bytes of batch) await repo.previewFlexXml(bytes);
+      const batch = ledger ? args.map(file => fs.readFileSync(file)) : undefined;
+      if (batch) for (const bytes of batch) await repo.previewFlexXml(bytes);
       for (const [index, file] of args.entries()) {
         const resolved = path.resolve(file);
-        const xmlBytes = batch[index]!;
-        const summary = await repo.importFlexXml(xmlBytes, "manual_file", { overwrite });
+        const xmlBytes = batch?.[index] ?? fs.readFileSync(resolved);
+        const summary = await repo.importFlexXml(xmlBytes, "manual_file");
         if (summary.warnings.some(w => w.section === "FlexStatement")) {
           console.warn("报表缺少预期子账户，数据不完整");
         }
@@ -58,33 +55,35 @@ try {
         );
       }
     }
-  } else if (command === "rebuild-copy") {
-    console.log("已在当前账本目录生成核对副本", repo.rebuildCopy());
   } else if (command === "summary") {
     const cutoffArg = args[0];
     if (cutoffArg && !isValidIsoDate(cutoffArg)) {
       throw new Error(`Invalid cutoffDate '${cutoffArg}': expected YYYY-MM-DD`);
     }
     const effectiveCutoff = cutoffArg ?? await repo.getSetting("cutoff_date") ?? (ledger ? null : config.defaultCutoffDate);
-    const summary = summarizeActivity(await repo.readActivity(effectiveCutoff || undefined), effectiveCutoff || null);
-    if (summary.integrity?.unavailable) process.exitCode = 1;
+    const { positions, trades, cash } = await repo.readActivity(effectiveCutoff ?? undefined);
+    const summary = computePortfolioCostBasis(positions, trades, cash, effectiveCutoff);
     console.log(
       JSON.stringify(
         {
-          ...summary,
+          asOfDate: summary.asOfDate,
+          cutoffDate: summary.cutoffDate,
           openCount: summary.openPositions.length,
           closedOrOptionOnlyCount: summary.closedOrOptionOnly.length,
+          totalBookCost: summary.totalBookCost,
+          totalDilutedCost: summary.totalDilutedCost,
+          totalStockRealizedPnl: summary.totalStockRealizedPnl,
+          totalOptionRealizedPnl: summary.totalOptionRealizedPnl,
+          totalDividends: summary.totalDividends,
+          totalWithholdingTax: summary.totalWithholdingTax,
         },
         null,
         2,
       ),
     );
   } else {
-    console.log("Commands:\n  rebuild-copy   Rebuild a separate local review copy\n  import [--keep|--overwrite] <xml...>   Import historical Flex XML files into the selected local database\n  summary [YYYY-MM-DD]   Print aggregated portfolio dilution summary");
+    console.log("Commands:\n  import <xml...>   Import historical Flex XML files into the selected local database\n  summary [YYYY-MM-DD]   Print aggregated portfolio dilution summary");
   }
-} catch (error) {
-  console.error(error instanceof FlexParseError ? error.message : "操作失败，请核对文件和本地账本");
-  process.exitCode = 1;
 } finally {
   repo.close();
 }

@@ -3,9 +3,8 @@ import fs from "node:fs";
 import type { AppConfig } from "../config.ts";
 import { isValidIsoDate } from "../config.ts";
 import type { AnalysisRepository } from "../db/analysisRepository.ts";
-import { calendarBySnapshot, buildSymbolLedger } from "../engine/calendarLedger.ts";
-import { canSimulate, type SimulationRequest, type PortfolioSummary } from "../../../shared/src/types.ts";
-import { summarizeActivity } from "../engine/costBasis.ts";
+import { buildDailyCalendar, buildSymbolLedger } from "../engine/calendarLedger.ts";
+import { computePortfolioCostBasis } from "../engine/costBasis.ts";
 import { FlexParseError } from "../parser/flexXml.ts";
 import { fetchFlexStatement, FlexApiError } from "../sync/flexClient.ts";
 
@@ -24,7 +23,6 @@ export interface ApiContext {
 }
 
 export interface PendingImport {
-  readonly revision: string;
   readonly owner: AnalysisRepository;
   readonly buffer: Buffer;
   readonly sourceType: "manual_file" | "flex_api";
@@ -67,7 +65,7 @@ async function flexErrorResult(ctx: ApiContext, err: FlexApiError, queryId: stri
 const PENDING_TTL_MS = 30 * 60 * 1000;
 const PENDING_MAX = 20;
 
-function stagePending(ctx: ApiContext, buffer: Buffer, sourceType: PendingImport["sourceType"], revision: string): string {
+function stagePending(ctx: ApiContext, buffer: Buffer, sourceType: PendingImport["sourceType"]): string {
   const map = (ctx.pendingImports ??= new Map());
   const now = Date.now();
   for (const [id, p] of map) {
@@ -79,7 +77,7 @@ function stagePending(ctx: ApiContext, buffer: Buffer, sourceType: PendingImport
     map.delete(oldest);
   }
   const id = crypto.randomUUID();
-  map.set(id, { owner: ctx.repo, buffer, revision, sourceType, createdAt: now });
+  map.set(id, { owner: ctx.repo, buffer, sourceType, createdAt: now });
   return id;
 }
 
@@ -89,9 +87,7 @@ async function resolveCutoffDate(
   ctx: ApiContext,
   override: string | undefined,
 ): Promise<{ cutoffDate: string | null; error?: ApiResult }> {
-  // An explicit empty query clears the cutoff for this read only.
-  if (override === "") return { cutoffDate: null };
-  if (override !== undefined) {
+  if (override !== undefined && override !== "") {
     if (!isValidIsoDate(override)) {
       return {
         cutoffDate: null,
@@ -151,26 +147,9 @@ export async function handleGetPortfolio(ctx: ApiContext, cutoffOverride?: strin
   if (error) return error;
 
   const effectiveCutoff = cutoffDate || null;
-  const summary = summarizeActivity(await ctx.repo.readActivity(effectiveCutoff ?? undefined), effectiveCutoff);
-  if (summary.integrity?.unavailable) return { status: 409, body: { ...summary,
-    error: "缺少可信持仓快照，请核对导入区段。旧库请先使用 rebuild-copy 重建副本" } };
+  const { positions, trades, cash } = await ctx.repo.readActivity(effectiveCutoff ?? undefined);
+  const summary = computePortfolioCostBasis(positions, trades, cash, effectiveCutoff);
   return { status: 200, body: summary };
-}
-
-// The browser runs the scenario math locally. Re-read the authorized ledger for
-// both modes and never accept a client-provided cost, direction or status.
-export async function handleSimulationBasis(ctx: ApiContext, payload: unknown): Promise<ApiResult> {
-  const input = payload as Partial<SimulationRequest> | null;
-  if (!input || !["single", "batches"].includes(input.kind ?? "") ||
-      typeof input.underlyingConid !== "string" || !input.version)
-    return { status: 400, body: { error: "推演参数不完整" } };
-  const result = await handleGetPortfolio(ctx);
-  const summary = result.body as PortfolioSummary;
-  const row = summary.openPositions.find(r => r.underlyingConid === input.underlyingConid);
-  if (result.status !== 200 || summary.version !== input.version || !row || !canSimulate(row))
-    return { status: 409, body: { error: "持仓或统计区间已变化，或该标的暂不能推演，请刷新",
-      status: row?.status ?? summary.status, reasons: row?.reasons ?? summary.integrity?.issues } };
-  return { status: 200, body: { version: summary.version, cutoffDate: summary.cutoffDate, asOfDate: summary.asOfDate, row } };
 }
 
 export async function handleGetCalendar(ctx: ApiContext, cutoffOverride?: string): Promise<ApiResult> {
@@ -178,11 +157,9 @@ export async function handleGetCalendar(ctx: ApiContext, cutoffOverride?: string
   if (error) return error;
 
   const effectiveCutoff = cutoffDate || null;
-  const data = await ctx.repo.readActivity(effectiveCutoff ?? undefined);
-  const { integrity } = data;
-  const version = integrity?.version ?? "";
-  const { entries, excluded } = calendarBySnapshot(data, effectiveCutoff);
-  return { status: 200, body: { cutoffDate: effectiveCutoff, entries, excluded, version, integrity } };
+  const { trades, cash } = await ctx.repo.readActivity(effectiveCutoff ?? undefined, false);
+  const entries = buildDailyCalendar(trades, cash, effectiveCutoff);
+  return { status: 200, body: { cutoffDate: effectiveCutoff, entries } };
 }
 
 export async function handleGetSymbolLedger(
@@ -197,15 +174,11 @@ export async function handleGetSymbolLedger(
   if (error) return error;
 
   const effectiveCutoff = cutoffDate || null;
-  const data = await ctx.repo.readActivity(effectiveCutoff ?? undefined);
-  const { trades, cash, integrity } = data;
-  const version = integrity?.version ?? "";
-  const all = buildSymbolLedger(underlyingConid.trim(), trades, cash, effectiveCutoff);
-  const events = all.filter(e => e.eventDate <= (integrity?.snapshotDates[e.accountId] ?? ""));
-  const excluded = all.filter(e => e.eventDate > (integrity?.snapshotDates[e.accountId] ?? ""));
+  const { trades, cash } = await ctx.repo.readActivity(effectiveCutoff ?? undefined, false);
+  const events = buildSymbolLedger(underlyingConid.trim(), trades, cash, effectiveCutoff);
   return {
     status: 200,
-    body: { underlyingConid: underlyingConid.trim(), cutoffDate: effectiveCutoff, events, excluded, version, integrity },
+    body: { underlyingConid: underlyingConid.trim(), cutoffDate: effectiveCutoff, events },
   };
 }
 
@@ -361,8 +334,8 @@ export async function handlePreviewXml(ctx: ApiContext, xmlInput: unknown): Prom
   if (!xml) return { status: 400, body: { error: "Missing XML payload" } };
   try {
     const buffer = Buffer.from(xml, "utf8");
-    const preview = await ctx.repo.previewFlexXml(buffer, ctx.config.defaultCutoffDate);
-    const pendingId = stagePending(ctx, buffer, "manual_file", preview.revision);
+    const preview = await ctx.repo.previewFlexXml(buffer);
+    const pendingId = stagePending(ctx, buffer, "manual_file");
     return { status: 200, body: { pendingId, preview } };
   } catch (err) {
     if (err instanceof FlexParseError) return { status: 400, body: { error: err.message } };
@@ -378,8 +351,8 @@ export async function handlePreviewFlexSync(ctx: ApiContext): Promise<ApiResult>
     const buffer = ctx.flexFetch
       ? await ctx.flexFetch()
       : await fetchFlexStatement({ token: ctx.config.flexToken, queryId });
-    const preview = await ctx.repo.previewFlexXml(buffer, ctx.config.defaultCutoffDate);
-    const pendingId = stagePending(ctx, buffer, "flex_api", preview.revision);
+    const preview = await ctx.repo.previewFlexXml(buffer);
+    const pendingId = stagePending(ctx, buffer, "flex_api");
     return { status: 200, body: { pendingId, preview } };
   } catch (err) {
     if (err instanceof FlexApiError) return flexErrorResult(ctx, err, queryId);
@@ -398,14 +371,8 @@ export async function handleConfirmImport(ctx: ApiContext, body: unknown): Promi
   }
   ctx.pendingImports?.delete(pendingId);
   try {
-    const preview = await ctx.repo.previewFlexXml(pending.buffer, ctx.config.defaultCutoffDate);
-    if (preview.revision !== pending.revision) {
-      const nextId = stagePending(ctx, pending.buffer, pending.sourceType, preview.revision);
-      return { status: 409, body: { error: "账本已更新，请重新确认", pendingId: nextId, preview } };
-    }
     const summary = await ctx.repo.importFlexXml(pending.buffer, pending.sourceType, {
-      revision: preview.revision,
-      overwrite: typeof b.overwrite === "boolean" ? b.overwrite : undefined,
+      overwrite: b.overwrite === true,
     });
     return { status: 200, body: summary };
   } catch (err) {

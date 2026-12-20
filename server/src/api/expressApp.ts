@@ -1,4 +1,3 @@
-import { isValidIsoDate } from "../config.ts";
 import fs from "node:fs";
 import path from "node:path";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
@@ -11,7 +10,6 @@ import {
   handleGetCalendar,
   handleGetPortfolio,
   handleGetSettings,
-  handleSimulationBasis,
   handleGetSymbolLedger,
   handleHealth,
   handleImportXml,
@@ -68,38 +66,6 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
     sendResult(res, await handleGetPortfolio(ctx, queryCutoff(req)));
   });
 
-  app.post("/api/recovery-preview", async (req, res) => {
-    const cutoff = req.body?.cutoffDate;
-    if (!ctx.repo.previewRecovery || !req.is("application/json") ||
-        (cutoff != null && (typeof cutoff !== "string" || !isValidIsoDate(cutoff)))) {
-      res.status(400).json({ error: "副本请求无效" });
-      return;
-    }
-    try {
-      res.json(await ctx.repo.previewRecovery(ctx.config.defaultCutoffDate, cutoff));
-    } catch {
-      res.status(409).json({ error: "无法重建副本，请检查本地归档完整性、分户范围和历史覆盖决定。原库未切换。" });
-    }
-  });
-
-  app.post("/api/reconciliation", async (req, res) => {
-    const confirm = req.body?.confirm;
-    if (!ctx.repo.reconcile || !req.is("application/json") ||
-        (confirm !== undefined && (typeof confirm !== "string" || !/^[a-f0-9]{64}$/.test(confirm)))) {
-      res.status(400).json({ error: "核对请求无效" });
-      return;
-    }
-    try {
-      res.json(await ctx.repo.reconcile(ctx.config.defaultCutoffDate, confirm));
-    } catch {
-      res.status(409).json({ error: "核对未通过，请检查归档完整性、差异和当前版本后重新核对" });
-    }
-  });
-
-  app.post("/api/simulation-basis", async (req, res) => {
-    sendResult(res, await handleSimulationBasis(ctx, req.body));
-  });
-
   app.get("/api/calendar", async (req, res) => {
     sendResult(res, await handleGetCalendar(ctx, queryCutoff(req)));
   });
@@ -118,11 +84,7 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
   });
 
   app.post("/api/imports/xml", async (req, res) => {
-    try {
-      sendResult(res, await handleImportXml(ctx, req.body));
-    } catch {
-      res.status(500).json({ error: "报表导入失败，请检查本地归档与账本" });
-    }
+    sendResult(res, await handleImportXml(ctx, req.body));
   });
 
   app.put("/api/settings/flex-credentials", async (req, res) => {
@@ -140,16 +102,16 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
   app.post("/api/imports/preview", async (req, res) => {
     try {
       sendResult(res, await handlePreviewXml(ctx, req.body));
-    } catch {
-      res.status(500).json({ error: "报表处理失败，请检查本地归档与账本" });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Unexpected preview error" });
     }
   });
 
   app.post("/api/imports/confirm", async (req, res) => {
     try {
       sendResult(res, await handleConfirmImport(ctx, req.body));
-    } catch {
-      res.status(500).json({ error: "报表处理失败，请检查本地归档与账本" });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Unexpected import error" });
     }
   });
 
@@ -160,16 +122,17 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
   app.post("/api/sync/flex/preview", async (_req, res) => {
     try {
       sendResult(res, await handlePreviewFlexSync(ctx));
-    } catch {
-      res.status(500).json({ error: "报表处理失败，请检查本地归档与账本" });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Unexpected sync error" });
     }
   });
 
   app.post("/api/sync/flex", async (_req, res) => {
     try {
       sendResult(res, await handleSyncFlex(ctx));
-    } catch {
-      res.status(500).json({ error: "报表处理失败，请检查本地归档与账本" });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Unexpected sync error";
+      res.status(500).json({ error: msg });
     }
   });
 
