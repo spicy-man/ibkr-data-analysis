@@ -359,6 +359,7 @@ export function App({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showSettings, setShowSettings] = useState(false);
 
+  const isCloudMode = ((import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || "/") !== "/";
   const portfolio = state.portfolio;
   const coolingUntil = formatCooldown(state.flexCooldownUntil);
   const navCoolingUntil = formatCooldown(state.navCooldownUntil);
@@ -425,6 +426,12 @@ export function App({
             <NavIcon d="M12 15a3 3 0 100-6 3 3 0 000 6zM19 12l2-1-2-4-2 .6a7 7 0 00-1.6-.9L15 4h-4l-.4 2.7a7 7 0 00-1.6.9L7 7l-2 4 2 1a7 7 0 000 2l-2 1 2 4 2-.6c.5.4 1 .7 1.6.9L11 22h4l.4-2.7c.6-.2 1.1-.5 1.6-.9l2 .6 2-4-2-1c.1-.7.1-1.3 0-2z" />
             <span>Flex 凭证与设置</span>
           </button>
+          {isCloudMode && (
+            <a className="nav-item" href="/" style={{ textDecoration: "none" }}>
+              <NavIcon d="M19 12H5m7-7l-7 7 7 7" />
+              <span>返回基金看板</span>
+            </a>
+          )}
         </nav>
       </aside>
 
@@ -435,7 +442,7 @@ export function App({
               {showOverview && <NavIcon d="M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18" />}
               {pageTitles[state.activeTab]}
             </h1>
-            <p className="subtitle">{selected ? selected.accountIds.join("、") : "本地独立账本"} · USD 美股 · 本地数据存储</p>
+            <p className="subtitle">{selected ? selected.accountIds.join("、") : isCloudMode ? "云端分析账本" : "本地独立账本"} · USD 美股 · {isCloudMode ? "Cloudflare D1 存储" : "本地数据存储"}</p>
           </div>
           <div className="header-actions">
             <div className="header-meta">
@@ -632,17 +639,21 @@ export function App({
                         <td className="left table-number">{imp.statementFrom ?? "--"} ~ {imp.statementTo ?? "--"}</td>
                         <td className="muted left table-number">{imp.importedAt.slice(0, 19).replace("T", " ")}</td>
                         <td className="center">
-                          <button
-                            className="btn btn-danger-ghost"
-                            disabled={state.deleting || state.loading || state.importing || state.syncing || state.syncingEquity || state.previewQueue.length > 0}
-                            onClick={() => {
-                              if (window.confirm(`删除导入 #${imp.importId}（${imp.statementFrom ?? "--"} 至 ${imp.statementTo ?? "--"}）？\n\n将删除数据库中该次导入的独有成交、现金流水及持仓快照，并按其他报表恢复重叠数据。原始 XML 会保留。此操作无法一键撤销。`)) {
-                                void dashboardStore.deleteImport(imp);
-                              }
-                            }}
-                          >
-                            删除
-                          </button>
+                          {isCloudMode ? (
+                            <span className="muted">--</span>
+                          ) : (
+                            <button
+                              className="btn btn-danger-ghost"
+                              disabled={state.deleting || state.loading || state.importing || state.syncing || state.syncingEquity || state.previewQueue.length > 0}
+                              onClick={() => {
+                                if (window.confirm(`删除导入 #${imp.importId}（${imp.statementFrom ?? "--"} 至 ${imp.statementTo ?? "--"}）？\n\n将删除数据库中该次导入的独有成交、现金流水及持仓快照，并按其他报表恢复重叠数据。原始 XML 会保留。此操作无法一键撤销。`)) {
+                                  void dashboardStore.deleteImport(imp);
+                                }
+                              }}
+                            >
+                              删除
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}

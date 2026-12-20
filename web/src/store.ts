@@ -99,16 +99,21 @@ export function bindLedgerSession(token: string) {
   ledgerSession = token;
 }
 
+export function apiUrl(path: string): string {
+  const base = ((import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || "/").replace(/\/+$/, "");
+  return `${base}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
 function request(url: string, init?: RequestInit) {
   const headers = new Headers(init?.headers);
   if (ledgerSession) headers.set("X-Ledger-Session", ledgerSession);
-  return fetch(url, { ...init, headers });
+  return fetch(apiUrl(url), { ...init, headers });
 }
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const resp = await request(url, init);
-  const body = (await resp.json()) as T & { error?: string };
-  if (!resp.ok) throw new Error(body.error ?? `HTTP ${resp.status}`);
+  const body = (await resp.json()) as T & { error?: string; message?: string };
+  if (!resp.ok) throw new Error(body.error ?? body.message ?? `HTTP ${resp.status}`);
   return body;
 }
 
@@ -303,7 +308,7 @@ export const dashboardStore = {
         navCredentialRevision++;
         patch({ hasFlexToken: true, hasNavCredentials: true, navCooldownUntil: res.navCooldownUntil ?? null });
       }
-      patch({ notice: "Flex 凭证配置已保存到本地" });
+      patch({ notice: "Flex 凭证配置已保存" });
       return true;
     } catch (err) {
       patch({ error: errMsg(err, "保存失败") });
