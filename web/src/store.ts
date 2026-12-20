@@ -3,7 +3,7 @@ import type {
   FlexPurpose,
   FlexStatus,
   ImportRecord,
-  ImportIntegrity,
+  RecoveryDashboard,
   ImportSummary,
   ImportPreview,
   PendingImportPreview,
@@ -26,8 +26,7 @@ export interface DashboardState extends FlexStatus {
   readonly notice: string | null;
   readonly cutoffDate: string;
   readonly activeTab: ActiveTab;
-  readonly portfolio: PortfolioSummary | null;
-  readonly unavailable: ImportIntegrity | null;
+  readonly portfolio: (PortfolioSummary & Partial<Pick<RecoveryDashboard, "recovery">>) | null;
   readonly calendar: readonly DailyCalendarEntry[];
   readonly imports: readonly ImportRecord[];
   readonly selectedConid: string | null;
@@ -52,7 +51,6 @@ const initialState: DashboardState = {
   cutoffDate: "",
   activeTab: "open",
   portfolio: null,
-  unavailable: null,
   calendar: [],
   imports: [],
   selectedConid: null,
@@ -71,6 +69,7 @@ function emit(): void {
 }
 
 let refreshId = 0;
+let ledgerRequest = 0;
 let credentialRevision = 0;
 let cooldownTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -109,9 +108,9 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const dashboardStore = {
-  previewRecovery() {
-    return fetchJson<PortfolioSummary>("/api/recovery-preview", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+  previewRecovery(cutoffDate: string | null) {
+    return fetchJson<RecoveryDashboard>("/api/recovery-preview", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cutoffDate }),
     });
   },
   reconcile(confirm?: string) {
@@ -139,6 +138,7 @@ export const dashboardStore = {
   },
 
   closeLedger(): void {
+    ++ledgerRequest;
     patch({ selectedConid: null, selectedSymbol: null, ledgerEvents: [], ledgerLoading: false });
   },
 
@@ -170,7 +170,7 @@ export const dashboardStore = {
 
   async validateSimulation(underlyingConid: string, kind: "single" | "batches") {
     const portfolio = state.portfolio;
-    if (!portfolio?.version) return false;
+    if (!portfolio?.version || portfolio.recovery) return false;
     try {
       const result = await fetchJson<{ version: string }>("/api/simulation-basis", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -188,26 +188,39 @@ export const dashboardStore = {
   async refreshData(cutoffOverride?: string): Promise<void> {
     const id = ++refreshId;
     this.closeLedger();
-    patch({ portfolio: null, calendar: [], loading: true });
+    const wasRecovered = !!state.portfolio?.recovery;
+    patch({ portfolio: null, imports: [], calendar: [], loading: true, error: null,
+      notice: wasRecovered ? null : state.notice });
     const cutoff = cutoffOverride ?? state.cutoffDate;
-    const qs = cutoff ? `?cutoffDate=${encodeURIComponent(cutoff)}` : "";
+    const qs = cutoff || wasRecovered ? `?cutoffDate=${encodeURIComponent(cutoff)}` : "";
     try {
-      const [portfolioResponse, calendarResp, importsResp] = await Promise.all([
+      const [portfolioResponse, importsResp] = await Promise.all([
         request(`/api/portfolio${qs}`),
-        fetchJson<{ entries: DailyCalendarEntry[]; excluded: DailyCalendarEntry[]; version: string }>(`/api/calendar${qs}`),
         fetchJson<{ imports: ImportRecord[] }>("/api/imports"),
       ]);
       const body = await portfolioResponse.json() as PortfolioSummary & { error?: string };
       if (id !== refreshId) return;
       if (!portfolioResponse.ok && !(portfolioResponse.status === 409 && body.integrity?.unavailable))
         throw new Error(body.error ?? "持仓加载失败");
-      if (body.version !== calendarResp.version || (body.cutoffDate ?? "") !== cutoff)
-        throw new Error("账本或统计区间已变化，请刷新");
+      if ((body.cutoffDate ?? "") !== cutoff) throw new Error("统计区间已变化，请刷新");
+      if (body.integrity?.legacy) {
+        const copy = await this.previewRecovery(cutoff || null);
+        if (id !== refreshId) return;
+        if (!copy.recovery) throw new Error("本地服务版本过旧，请重启服务并刷新页面");
+        if (copy.version !== body.version || copy.cutoffDate !== body.cutoffDate)
+          throw new Error("副本版本或统计区间已变化，请刷新");
+        patch({ loading: false, portfolio: copy, calendar: copy.recovery.calendar,
+          imports: importsResp.imports, error: null });
+        return;
+      }
+      const calendar = await fetchJson<{ entries: DailyCalendarEntry[]; excluded: DailyCalendarEntry[]; version: string }>(
+        `/api/calendar${qs}`);
+      if (id !== refreshId) return;
+      if (body.version !== calendar.version) throw new Error("账本版本已变化，请刷新");
       patch({
         loading: false,
-        unavailable: body.integrity?.unavailable ? body.integrity : null,
         portfolio: body,
-        calendar: [...calendarResp.entries, ...calendarResp.excluded.map(e => ({ ...e, excluded: true }))],
+        calendar: [...calendar.entries, ...calendar.excluded.map(e => ({ ...e, excluded: true }))],
         imports: importsResp.imports,
         error: null,
       });
@@ -222,7 +235,12 @@ export const dashboardStore = {
   },
 
   async updateCutoffDate(nextDate: string): Promise<void> {
-    if (state.loading || state.confirming || state.deleting) return;
+    if (state.loading || state.confirming || state.deleting || !state.portfolio) return;
+    if (state.portfolio.recovery) {
+      patch({ cutoffDate: nextDate });
+      await this.refreshData(nextDate);
+      return;
+    }
     ++refreshId;
     this.closeLedger();
     patch({ portfolio: null, calendar: [], cutoffDate: nextDate, loading: true, error: null, notice: null });
@@ -247,7 +265,16 @@ export const dashboardStore = {
     }
   },
 
-  async openLedger(underlyingConid: string, underlyingSymbol: string): Promise<void> {
+  async openLedger(underlyingConid: string, underlyingSymbol: string, accountId?: string): Promise<void> {
+    const requestId = ++ledgerRequest;
+    const own = (event: SymbolLedgerEvent) => !accountId || event.accountId === accountId;
+    const recovery = state.portfolio?.recovery;
+    if (recovery) {
+      const ledger = recovery.ledgers.find(item => item.underlyingConid === underlyingConid);
+      patch({ selectedConid: underlyingConid, selectedSymbol: underlyingSymbol, ledgerLoading: false,
+        ledgerEvents: ledger?.events.filter(own) ?? [], error: null });
+      return;
+    }
     patch({
       selectedConid: underlyingConid,
       selectedSymbol: underlyingSymbol,
@@ -260,10 +287,11 @@ export const dashboardStore = {
       const resp = await fetchJson<{ events: SymbolLedgerEvent[]; excluded: SymbolLedgerEvent[]; version: string }>(
         `/api/symbols/${encodeURIComponent(underlyingConid)}/ledger${qs}`,
       );
-      if (state.selectedConid !== underlyingConid) return;
+      if (requestId !== ledgerRequest) return;
       if (resp.version !== state.portfolio?.version) throw new Error("流水版本已变化，请刷新");
-      patch({ ledgerLoading: false, ledgerEvents: [...resp.events, ...resp.excluded.map(e => ({ ...e, excluded: true }))] });
+      patch({ ledgerLoading: false, ledgerEvents: [...resp.events, ...resp.excluded.map(e => ({ ...e, excluded: true }))].filter(own) });
     } catch (err) {
+      if (requestId !== ledgerRequest) return;
       patch({
         ledgerLoading: false,
         error: err instanceof Error ? err.message : "加载标的下钻流水失败",

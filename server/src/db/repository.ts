@@ -1,6 +1,7 @@
 import type { ActivitySnapshot, AnalysisRepository } from "./analysisRepository.ts";
 import { reconcile, type StoredEvidence } from "../engine/reconciliation.ts";
 import { assessCoverage, type Evidence } from "../engine/coverage.ts";
+import { recoveryDetails } from "../engine/calendarLedger.ts";
 import { summarizeActivity } from "../engine/costBasis.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -701,14 +702,15 @@ export class SQLiteRepository implements AnalysisRepository {
     }
   }
 
-  previewRecovery(defaultCutoff: string | null) {
+  previewRecovery(defaultCutoff: string | null, override?: string | null) {
     if (!this.#archiveDir || !this.#legacy()) throw new Error("无需重建");
     const dir = path.join(path.dirname(this.#archiveDir), this.rebuildCopy());
     try {
       const copy = new SQLiteRepository(path.join(dir, "ibkr.db"), path.join(dir, "raw_xml"), this.#accounts);
       try {
-        const cutoff = (copy.getSetting("cutoff_date") ?? defaultCutoff) || null;
-        return summarizeActivity(copy.readActivity(cutoff ?? undefined), cutoff);
+        const cutoff = override === undefined ? (copy.getSetting("cutoff_date") ?? defaultCutoff) || null : override;
+        const activity = copy.readActivity(cutoff ?? undefined);
+        return { ...summarizeActivity(activity, cutoff), recovery: recoveryDetails(activity, cutoff) };
       } finally {
         copy.close();
       }

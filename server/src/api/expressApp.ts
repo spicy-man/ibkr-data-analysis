@@ -1,3 +1,4 @@
+import { isValidIsoDate } from "../config.ts";
 import fs from "node:fs";
 import path from "node:path";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
@@ -68,12 +69,14 @@ export function createExpressApp(ctx: ApiContext, webDistDir?: string): Express 
   });
 
   app.post("/api/recovery-preview", async (req, res) => {
-    if (!ctx.repo.previewRecovery || !req.is("application/json")) {
+    const cutoff = req.body?.cutoffDate;
+    if (!ctx.repo.previewRecovery || !req.is("application/json") ||
+        (cutoff != null && (typeof cutoff !== "string" || !isValidIsoDate(cutoff)))) {
       res.status(400).json({ error: "副本请求无效" });
       return;
     }
     try {
-      res.json(await ctx.repo.previewRecovery(ctx.config.defaultCutoffDate));
+      res.json(await ctx.repo.previewRecovery(ctx.config.defaultCutoffDate, cutoff));
     } catch {
       res.status(409).json({ error: "无法重建副本，请检查本地归档完整性、分户范围和历史覆盖决定。原库未切换。" });
     }
