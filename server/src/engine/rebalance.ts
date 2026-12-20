@@ -494,50 +494,39 @@ function solveAutoTargetMinShares(
   };
 
   const spread = isSell ? price - target : target - price;
-  const maxSellSteps = isSell ? pos.qty / unitStep : null;
-  const candidates = new Set<ScaledDecimal>();
-  const addAround = (steps: ScaledDecimal) => {
-    for (let d = -2n; d <= 3n; d += 1n) {
-      const s = steps + d;
-      if (s <= ZERO) continue;
-      if (maxSellSteps !== null && s > maxSellSteps) continue;
-      candidates.add(s * unitStep);
-    }
-  };
-
-  // Segment 1: 1% cap (fee = 0.01 * price * shares)
-  const capRatePerShare = divDecimal(price * IBKR_TIERED_MAX_RATE, ONE * ONE);
-  if (spread > capRatePerShare) {
-    const denom = unitStep * (spread - capRatePerShare);
-    addAround((gap + denom - 1n) / denom);
-  }
-  // Segment 2: $0.35 floor (fee = 0.35)
-  {
-    const denom = unitStep * spread;
-    addAround((gap + IBKR_TIERED_MIN_FEE * ONE + denom - 1n) / denom);
-  }
-  // Segment 3: $0.0035/share (fee = 0.0035 * shares)
-  if (spread > IBKR_TIERED_RATE) {
-    const denom = unitStep * (spread - IBKR_TIERED_RATE);
-    addAround((gap + denom - 1n) / denom);
-  }
-  if (isSell && maxSellSteps !== null && maxSellSteps > ZERO) {
-    addAround(maxSellSteps);
-  }
-
+  // For each fractional remainder, adding a whole share increases rounded
+  // gross by exactly price. The fee budget therefore grows by spread.
+  // This bounds the search to one remainder for whole shares, 100 for cents.
+  const firstOffset = (shortfall: bigint, gain: bigint): bigint | null =>
+    shortfall <= ZERO ? ZERO : gain > ZERO ? (shortfall + gain - 1n) / gain : null;
   let best: ScaledDecimal | null = null;
-  for (const cand of candidates) {
-    if (isFeasible(cand) && (best === null || cand < best)) {
-      best = cand;
+  for (let base = unitStep; base <= ONE; base += unitStep) {
+    if (isSell && base > pos.qty) break;
+    const gross = divDecimal(base * price, ONE * ONE);
+    const margin = (isSell ? gross * ONE : -gross * ONE) + (isSell ? -target : target) * base - gap;
+    // Floor toward negative infinity: commission is payable in whole scaled units.
+    const budget = margin >= ZERO ? margin / ONE : -((-margin + ONE - 1n) / ONE);
+    const perShare = divDecimal(base * IBKR_TIERED_RATE, ONE * ONE);
+
+    // min(cap, max(minimum, perShare)) fits if either branch fits.
+    // For nonnegative gross, round(gross * rate / ONE) <= budget iff
+    // gross * rate + ONE/2 < (budget + 1) * ONE.
+    const capOffset = firstOffset(
+      gross * IBKR_TIERED_MAX_RATE + ONE / 2n + 1n - (budget + 1n) * ONE,
+      spread * ONE - price * IBKR_TIERED_MAX_RATE,
+    );
+    const minimumOffset = firstOffset(IBKR_TIERED_MIN_FEE - budget, spread);
+    const rateOffset = firstOffset(perShare - budget, spread - IBKR_TIERED_RATE);
+    const regularOffset = minimumOffset === null || rateOffset === null
+      ? null : minimumOffset > rateOffset ? minimumOffset : rateOffset;
+
+    for (const offset of [capOffset, regularOffset]) {
+      if (offset === null) continue;
+      const shares = base + offset * ONE;
+      if ((best === null || shares < best) && isFeasible(shares)) best = shares;
     }
   }
-  if (best !== null) {
-    // Tighten downward in case rounding allowed a slightly smaller step.
-    while (best > unitStep && isFeasible(best - unitStep)) {
-      best -= unitStep;
-    }
-    return { shares: best, fee: estimateIbkrTieredFee(best, price) };
-  }
+  if (best !== null) return { shares: best, fee: estimateIbkrTieredFee(best, price) };
 
   if (isSell) {
     const fullGross = divDecimal(pos.qty * price, ONE * ONE);

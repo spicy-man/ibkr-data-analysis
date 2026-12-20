@@ -512,3 +512,23 @@ test("rebalance: auto fee piecewise/binary solver handles narrow spreads, 1% cap
   assert.match(result.steps[6]!.error!, /预估佣金/);
   assert.match(result.steps[7]!.error!, /预估佣金/);
 });
+
+test("rebalance: narrow target spreads use the rounded order cap without per-share drift", () => {
+  for (const [cost, price, target, fractional, expected] of [
+    ["10.10005510", "0.10000049", "0.10100050", false, "1000"],
+    ["10.10015", "0.10000049", "0.10100050", false, "19607"],
+    ["11.100052", "0.10000050", "0.10100052", false, "66666667"],
+    ["10.10005510", "0.10000049", "0.10100050", true, "998.52"],
+  ] as const) {
+    const result = simulateRebalancePlan({
+      initialCash: ZERO,
+      totalNav: null,
+      holdings: [{ conid: "1", symbol: "TEST", quantity: d("100"), dilutedTotalCost: d(cost), markPrice: d(price) }],
+      steps: [{ id: "buy", action: "buy", conid: "1", symbol: "TEST", mode: "targetCost",
+        value: d(target), price: d(price), fractional }],
+    });
+    const step = result.steps[0]!;
+    assert.equal(formatDecimal(step.deltaShares), expected, step.error ?? undefined);
+    assert.equal(step.fee, estimateIbkrTieredFee(d(expected), d(price)));
+  }
+});
