@@ -2,7 +2,7 @@ import { useRef, useState, type KeyboardEvent } from "react";
 import type { MergedPositionRow } from "../../shared/src/types";
 import { planBatches } from "../../server/src/engine/batches";
 import { costCurve, priceMatrix, readInput, simulate, type Mode, type Scenario } from "../../server/src/engine/dilution";
-import { computeZeroCost, zeroCostPriceMatrix, type ZeroCostUnit } from "../../server/src/engine/zeroCost";
+import { computeTargetCost, targetCostPriceMatrix, type ZeroCostUnit } from "../../server/src/engine/zeroCost";
 import { divDecimal, formatDecimal, parseDecimal } from "../../server/src/money";
 import type { SimMode } from "./store";
 import "./dilution.css";
@@ -13,14 +13,27 @@ const ONE = parseDecimal("1");
 function money(value: bigint) {
   const abs = value < 0n ? -value : value;
   const cents = (abs + 500000n) / 1000000n;
-  if (abs && cents === 0n) return formatDecimal(value) + " USD";
-  return (value < 0n ? "−$" : "$") + (cents / 100n).toLocaleString("en-US") +
+  return (value < 0n && cents > 0n ? "−$" : "$") + (cents / 100n).toLocaleString("en-US") +
     "." + String(cents % 100n).padStart(2, "0");
 }
 
 function percent(value: bigint) {
   const rounded = ((value < 0n ? -value : value) + 500000n) / 1000000n;
-  return (value < 0n && rounded ? "−" : "") + formatDecimal(rounded * 1000000n) + "%";
+  return (value < 0n && rounded ? "−" : "") + formatDecimal(rounded * 1000000n, 2) + "%";
+}
+
+function num2(value: bigint) {
+  const abs = value < 0n ? -value : value;
+  const rounded = (abs + 500000n) / 1000000n;
+  const signed = (value < 0n && rounded > 0n ? -rounded : rounded) * 1000000n;
+  return formatDecimal(signed, 2);
+}
+
+function fixed2(value: bigint) {
+  const abs = value < 0n ? -value : value;
+  const cents = (abs + 500000n) / 1000000n;
+  return (value < 0n && cents > 0n ? "-" : "") + (cents / 100n).toString() +
+    "." + String(cents % 100n).padStart(2, "0");
 }
 
 function parseOptional(raw: string | null | undefined): bigint | null {
@@ -28,8 +41,14 @@ function parseOptional(raw: string | null | undefined): bigint | null {
   return trimmed ? parseDecimal(trimmed) : null;
 }
 
-function sharesText(value: bigint) {
-  return formatDecimal(value);
+function readSignedInput(text: string): bigint | null {
+  const raw = text.trim();
+  if (!raw) return null;
+  if (raw.startsWith("-")) {
+    const rest = readInput(raw.slice(1));
+    return rest === null ? null : -rest;
+  }
+  return readInput(raw);
 }
 
 function Curve({ scenario, added }: { scenario: Scenario; added: bigint }) {
@@ -67,7 +86,7 @@ function Curve({ scenario, added }: { scenario: Scenario; added: bigint }) {
           {coords.map(p => (
             <circle key={String(p.added)} cx={p.x} cy={p.y} r={p === current ? 5 : 3}
               fill={p === current ? "var(--accent)" : "transparent"}>
-              <title>{money(p.spend)} · {formatDecimal(p.added)} 股 · 单价 {money(p.unit)}</title>
+              <title>{money(p.spend)} · {num2(p.added)} 股 · 单价 {money(p.unit)}</title>
             </circle>
           ))}
         </svg>
@@ -81,14 +100,14 @@ function StepChart({ units }: { units: bigint[] }) {
   const high = units.reduce((a, b) => a > b ? a : b);
   const low = units.reduce((a, b) => a < b ? a : b);
   const points = units.map((u, i) => ({
-    x: 12 + i * 336 / Math.max(1, units.length - 1),
+    x: 12 + i * 576 / Math.max(1, units.length - 1),
     y: high === low ? 48 : 10 + Number((high - u) * 7600n / (high - low)) / 100,
   }));
   return (
     <div className="sim-chart">
       <div><span>{money(high)}</span><span>{money(low)}</span></div>
-      <svg viewBox="0 0 360 94" role="img" aria-label="各批成交后真实摊薄单价">
-        <path d="M12 10H348 M12 48H348 M12 86H348" stroke="#e2e8f0" strokeDasharray="3 3" />
+      <svg viewBox="0 0 600 94" role="img" aria-label="各批成交后真实摊薄单价">
+        <path d="M12 10H588 M12 48H588 M12 86H588" stroke="#e2e8f0" strokeDasharray="3 3" />
         <path d={points.map((p, i) => i ? `H${p.x}V${p.y}` : `M${p.x} ${p.y}`).join(" ")}
           fill="none" stroke="var(--accent)" strokeWidth="2.4" />
         {points.map((p, i) => (
@@ -102,25 +121,27 @@ function StepChart({ units }: { units: bigint[] }) {
   );
 }
 
-function ZeroCostPanel({ row }: { row: MergedPositionRow }) {
+function TargetCostPanel({ row }: { row: MergedPositionRow }) {
   const mark = parseOptional(row.markPrice) ?? 0n;
   const quantity = parseDecimal(row.openQty);
   const dilutedCost = parseDecimal(row.dilutedTotalCost);
   const unitCost = parseOptional(row.dilutedUnitCost) ?? (quantity > 0n ? divDecimal(dilutedCost, quantity) : 0n);
-  const [price, setPrice] = useState(mark > 0n ? formatDecimal(mark) : "");
+  const [targetCostText, setTargetCostText] = useState("0");
+  const [price, setPrice] = useState(mark > 0n ? fixed2(mark) : "");
   const [unit, setUnit] = useState<ZeroCostUnit>("centi");
   const p = readInput(price);
+  const t = readSignedInput(targetCostText);
   const validPrice = p !== null && p > 0n ? p : null;
-  const result = validPrice !== null
-    ? computeZeroCost({ quantity, dilutedTotalCost: dilutedCost, price: validPrice, unit })
+  const result = validPrice !== null && t !== null
+    ? computeTargetCost({ quantity, dilutedTotalCost: dilutedCost, price: validPrice, targetUnitCost: t, unit })
     : null;
-  const matrix = validPrice !== null
-    ? zeroCostPriceMatrix({ quantity, dilutedTotalCost: dilutedCost, price: validPrice, unit })
+  const matrix = validPrice !== null && t !== null
+    ? targetCostPriceMatrix({ quantity, dilutedTotalCost: dilutedCost, price: validPrice, targetUnitCost: t, unit })
     : [];
 
   const actionSummary = (res: NonNullable<typeof result>) => {
-    if (res.status === "sell" && res.deltaShares !== null) return `减仓 ${sharesText(-res.deltaShares)} 股`;
-    if (res.status === "buy" && res.deltaShares !== null) return `可加 ${sharesText(res.deltaShares)} 股`;
+    if (res.status === "sell" && res.deltaShares !== null) return `减仓 ${num2(-res.deltaShares)} 股`;
+    if (res.status === "buy" && res.deltaShares !== null) return `加仓 ${num2(res.deltaShares)} 股`;
     return "无需调整";
   };
 
@@ -129,11 +150,15 @@ function ZeroCostPanel({ row }: { row: MergedPositionRow }) {
       <div className="sim-controls">
         <div className="bento-card">
           <div className="bento-card-head">
-            <h3>零成本参数</h3>
+            <h3>目标成本参数</h3>
             <span className="bento-tag">{unit === "centi" ? "0.01 股" : "整股"}</span>
           </div>
           <div className="sim-fields">
-            <label>假设成交价 P
+            <label>目标摊薄单价
+              <input inputMode="decimal" value={targetCostText} placeholder="如 0 或 100"
+                onChange={e => setTargetCostText(e.target.value)} />
+            </label>
+            <label>最新市场价 P
               <input inputMode="decimal" value={price} placeholder="请输入价格"
                 onChange={e => setPrice(e.target.value)} />
             </label>
@@ -143,43 +168,44 @@ function ZeroCostPanel({ row }: { row: MergedPositionRow }) {
                 <option value="whole">整股（1 股）</option>
               </select>
             </label>
+            <button type="button" className="btn sim-fill" onClick={() => setTargetCostText("0")}>
+              设为零成本 ($0)
+            </button>
           </div>
           <div className="sim-quick-row">
             {mark > 0n ? (
               <>
                 <span>最近报表价 {money(mark)}</span>
-                <button type="button" onClick={() => setPrice(formatDecimal(mark))}>一键代入</button>
+                <button type="button" onClick={() => setPrice(fixed2(mark))}>一键代入</button>
               </>
             ) : <span>无收盘价，请手动填写</span>}
           </div>
           <p className="sim-hint">
-            保留股数 = N − D / P（D 为摊薄总成本）。减仓向上取整、加仓向下取整，确保调整后 D′ ≤ 0。不含佣金与滑点。
+            按最新市场价 P 自动计算需要减仓或加仓的股数，使调整后摊薄单价 ≤ 目标单价（默认 $0 即零成本）。不含佣金与滑点。
           </p>
         </div>
       </div>
 
       <div className="sim-output">
-        {validPrice === null ? (
-          <p className="sim-alert">请输入大于 0 的假设成交价，最多 8 位小数。</p>
+        {validPrice === null || t === null ? (
+          <p className="sim-alert">请填写有效目标单价与大于 0 的市场价。</p>
         ) : result && (
           <>
             <div aria-live="polite">
-              {result.status === "unreachable" ? (() => {
-                const sameCents = money(validPrice) === money(unitCost);
-                const priceLabel = sameCents ? `$${formatDecimal(validPrice)}` : money(validPrice);
-                const unitLabel = sameCents ? `$${formatDecimal(unitCost)}` : money(unitCost);
-                return (
-                  <p className="sim-alert">
-                    当前假设价 {priceLabel} 低于真实摊薄单价 {unitLabel}，即使全部卖出也无法归零；
-                    价格需达到 {unitLabel} 及以上才可通过减仓归零。
-                  </p>
-                );
-              })() : result.targetShares !== null && result.deltaShares !== null && result.resultingCost !== null && result.cashFlow !== null && (
+              {result.status === "unreachable" ? (
+                <p className="sim-alert">
+                  {t === validPrice
+                    ? `目标单价不能等于市场价 ${money(validPrice)}，请调整目标单价或市场价。`
+                    : dilutedCost * ONE >= quantity * validPrice
+                      ? `当前市场价 ${money(validPrice)} 不高于真实摊薄单价 ${money(unitCost)}，无法通过减仓将单价降至 ${money(t)}。`
+                      : `按当前交易单位减仓至 ${money(t)} 需要卖光全部持仓，可调高目标单价或切换为碎股（0.01）。`}
+                </p>
+              ) : result.targetShares !== null && result.deltaShares !== null && result.resultingCost !== null && result.cashFlow !== null && (
                 <div className="bento-kpi-row">
                   <div className="bento-hero">
                     <span>目标保留股数</span>
-                    <strong>{sharesText(result.targetShares)} 股</strong>
-                    <em>零成本长期持有</em>
+                    <strong>{num2(result.targetShares)} 股</strong>
+                    <em>{t === 0n ? "零成本长期持有" : `目标单价 ≤ ${money(t)}`}</em>
                   </div>
                   <div className="bento-kpi">
                     <span>相对当前调整</span>
@@ -193,10 +219,12 @@ function ZeroCostPanel({ row }: { row: MergedPositionRow }) {
                     </em>
                   </div>
                   <div className="bento-kpi">
-                    <span>调整后成本 D′</span>
-                    <strong className="pos">{money(result.resultingCost)}</strong>
+                    <span>调整后摊薄单价</span>
+                    <strong className="pos">
+                      {result.targetShares > 0n ? money(divDecimal(result.resultingCost, result.targetShares)) : "已清仓"}
+                    </strong>
                     <em className="bento-pill-pos">
-                      单价 {result.targetShares > 0n ? money(divDecimal(result.resultingCost, result.targetShares)) : "已清仓"}
+                      总成本 D′ {money(result.resultingCost)}
                     </em>
                   </div>
                 </div>
@@ -216,8 +244,8 @@ function ZeroCostPanel({ row }: { row: MergedPositionRow }) {
                       <tbody>
                         <tr>
                           <td className="muted">持股数量</td>
-                          <td>{sharesText(quantity)} 股</td>
-                          <td><strong>{sharesText(result.targetShares)} 股</strong></td>
+                          <td>{num2(quantity)} 股</td>
+                          <td><strong>{num2(result.targetShares)} 股</strong></td>
                         </tr>
                         <tr>
                           <td className="muted">持仓市值</td>
@@ -232,7 +260,7 @@ function ZeroCostPanel({ row }: { row: MergedPositionRow }) {
                         <tr>
                           <td className="muted">真实摊薄单价</td>
                           <td>{money(unitCost)}</td>
-                          <td>{result.targetShares > 0n ? money(divDecimal(result.resultingCost, result.targetShares)) : "已清仓"}</td>
+                          <td><strong>{result.targetShares > 0n ? money(divDecimal(result.resultingCost, result.targetShares)) : "已清仓"}</strong></td>
                         </tr>
                         <tr>
                           <td className="muted">资金变动</td>
@@ -259,34 +287,34 @@ function ZeroCostPanel({ row }: { row: MergedPositionRow }) {
                           <th>相对</th>
                           <th>保留</th>
                           <th>增减</th>
-                          <th>成本 D′</th>
+                          <th>调整后单价</th>
                         </tr>
                       </thead>
                       <tbody>
                         {matrix.map(({ delta, price: rowPrice, result: r }) => (
                           <tr key={String(delta)} className={delta === 0n ? "sim-current" : ""}>
                             <td>
-                              <button type="button" onClick={() => setPrice(formatDecimal(rowPrice))}>
-                                {formatDecimal(rowPrice)}
+                              <button type="button" onClick={() => setPrice(fixed2(rowPrice))}>
+                                {fixed2(rowPrice)}
                               </button>
                             </td>
                             <td>{delta === 0n ? <span className="bento-cur-pill">本次</span> : (delta > 0n ? "+" : "") + delta + "%"}</td>
                             {r.targetShares !== null && r.deltaShares !== null && r.resultingCost !== null && r.cashFlow !== null ? (
                               <>
-                                <td><strong>{sharesText(r.targetShares)}</strong></td>
+                                <td><strong>{num2(r.targetShares)}</strong></td>
                                 <td>
                                   {r.deltaShares < 0n
-                                    ? `−${sharesText(-r.deltaShares)}`
+                                    ? `−${num2(-r.deltaShares)}`
                                     : r.deltaShares > 0n
-                                      ? `+${sharesText(r.deltaShares)}`
+                                      ? `+${num2(r.deltaShares)}`
                                       : "0"}
                                 </td>
-                                <td title={`资金变动 ${r.cashFlow > 0n ? `+${money(r.cashFlow)}` : money(r.cashFlow)}`}>
-                                  {money(r.resultingCost)}
+                                <td title={`总成本 D′ ${money(r.resultingCost)} · 资金变动 ${r.cashFlow > 0n ? `+${money(r.cashFlow)}` : money(r.cashFlow)}`}>
+                                  {r.targetShares > 0n ? money(divDecimal(r.resultingCost, r.targetShares)) : "已清仓"}
                                 </td>
                               </>
                             ) : (
-                              <td colSpan={3} className="muted">未回本</td>
+                              <td colSpan={3} className="muted">不可达</td>
                             )}
                           </tr>
                         ))}
@@ -338,7 +366,7 @@ function SingleBuyPanel({ row, price, setPrice, target, setTarget }: {
         <div className="bento-card">
           <div className="bento-card-head">
             <h3>单次加仓参数</h3>
-            <span className="bento-tag">{fractional ? "碎股 · 8 位" : "整股"}</span>
+            <span className="bento-tag">{fractional ? "碎股" : "整股"}</span>
           </div>
           <div className="sim-modes">
             {(Object.keys(labels) as Mode[]).map(key => (
@@ -354,14 +382,14 @@ function SingleBuyPanel({ row, price, setPrice, target, setTarget }: {
             <label>单笔总佣金<input inputMode="decimal" value={fee} onChange={e => setFee(e.target.value)} /></label>
             <label>交易单位<select value={fractional ? "fraction" : "whole"}
               onChange={e => setFractional(e.target.value === "fraction")}>
-              <option value="whole">整股</option><option value="fraction">碎股 · 8 位</option>
+              <option value="whole">整股</option><option value="fraction">碎股</option>
             </select></label>
           </div>
           <div className="sim-quick-row">
             {mark > 0n ? (
               <>
                 <span>最近报表价 {money(mark)}</span>
-                <button type="button" onClick={() => setPrice(formatDecimal(mark))}>一键代入</button>
+                <button type="button" onClick={() => setPrice(fixed2(mark))}>一键代入</button>
               </>
             ) : <span>无报表价，请填写买入价</span>}
           </div>
@@ -373,7 +401,7 @@ function SingleBuyPanel({ row, price, setPrice, target, setTarget }: {
 
       <div className="sim-output">
         {!scenario || !sim ? (
-          <p className="sim-alert">请填完整，使用非负数字，最多 8 位小数。</p>
+          <p className="sim-alert">请填完整，使用非负数字。</p>
         ) : (
           <>
             <div aria-live="polite">
@@ -382,12 +410,12 @@ function SingleBuyPanel({ row, price, setPrice, target, setTarget }: {
                 <div className="bento-kpi-row">
                   <div className="bento-hero">
                     <span>买入股数</span>
-                    <strong>{formatDecimal(sim.after.added)} 股</strong>
+                    <strong>{num2(sim.after.added)} 股</strong>
                     <em>{fractional ? "按碎股精度" : "按整股取整"}</em>
                   </div>
                   <div className="bento-kpi">
                     <span>含佣投入</span>
-                    <strong title={formatDecimal(sim.after.spend)}>{money(sim.after.spend)}</strong>
+                    <strong>{money(sim.after.spend)}</strong>
                     <em className="bento-pill-neutral">
                       {scenario.mode === "budget"
                         ? `剩余预算 ${money(scenario.value - sim.after.spend)}`
@@ -396,7 +424,7 @@ function SingleBuyPanel({ row, price, setPrice, target, setTarget }: {
                   </div>
                   <div className="bento-kpi">
                     <span>摊薄后单价</span>
-                    <strong title={formatDecimal(sim.after.unit)}>{money(sim.after.unit)}</strong>
+                    <strong>{money(sim.after.unit)}</strong>
                     <em className={sim.after.unit > sim.before.unit ? "bento-pill-warn" : "bento-pill-pos"}>
                       {sim.after.unit > sim.before.unit
                         ? "成本上升"
@@ -420,7 +448,7 @@ function SingleBuyPanel({ row, price, setPrice, target, setTarget }: {
                     <table className="tight-table">
                       <thead><tr><th>指标</th><th>买入前</th><th>买入后</th></tr></thead>
                       <tbody>{[
-                        ["持股数量", formatDecimal(sim.before.quantity), formatDecimal(sim.after.quantity)],
+                        ["持股数量", num2(sim.before.quantity), num2(sim.after.quantity)],
                         ["持仓市值", money(sim.before.market), money(sim.after.market)],
                         ["真实摊薄单价", money(sim.before.unit), money(sim.after.unit)],
                         ["摊薄口径盈亏", money(sim.before.pnl), money(sim.after.pnl)],
@@ -446,10 +474,10 @@ function SingleBuyPanel({ row, price, setPrice, target, setTarget }: {
                       <thead><tr><th>买入价</th><th>相对</th><th>股数</th><th>投入</th><th>单价</th></tr></thead>
                       <tbody>{priceMatrix(scenario).map(({ delta, price: mp, result }) => (
                         <tr key={String(delta)} className={delta === 0n ? "sim-current" : ""}>
-                          <td><button type="button" onClick={() => setPrice(formatDecimal(mp))}>{formatDecimal(mp)}</button></td>
+                          <td><button type="button" onClick={() => setPrice(fixed2(mp))}>{fixed2(mp)}</button></td>
                           <td>{delta === 0n ? <span className="bento-cur-pill">本次</span> : (delta > 0n ? "+" : "") + delta + "%"}</td>
                           {result.after ? <>
-                            <td>{formatDecimal(result.after.added)}</td>
+                            <td>{num2(result.after.added)}</td>
                             <td>{money(result.after.spend)}</td>
                             <td><strong>{money(result.after.unit)}</strong></td>
                           </> : <td colSpan={3} className="muted">{result.error}</td>}
@@ -472,13 +500,14 @@ function SingleBuyPanel({ row, price, setPrice, target, setTarget }: {
 function ladder(first: bigint, drop: bigint) {
   let price = first;
   return Array.from({ length: 10 }, () => {
-    const text = price > 0n ? formatDecimal(price) : "";
+    const text = price > 0n ? fixed2(price) : "";
     price = (price * (100n * ONE - drop) + 50n * ONE) / (100n * ONE);
     return text;
   });
 }
 
 function BatchPanel({ row, initial, target }: { row: MergedPositionRow; initial: string; target: string }) {
+  const quantity = parseDecimal(row.openQty);
   const [mode, setMode] = useState<Mode>("budget");
   const [budget, setBudget] = useState("");
   const [goal, setGoal] = useState(target);
@@ -501,7 +530,7 @@ function BatchPanel({ row, initial, target }: { row: MergedPositionRow; initial:
   }));
   const total = orders.reduce((sum, o) => sum + o.weight, 0n);
   const result = planBatches({
-    quantity: parseDecimal(row.openQty), cost: parseDecimal(row.dilutedTotalCost),
+    quantity, cost: parseDecimal(row.dilutedTotalCost),
     mode, orders, value: readInput(value) ?? 0n, fee: readInput(fee) ?? -1n, fractional,
   });
   const { rows, last } = result;
@@ -535,7 +564,7 @@ function BatchPanel({ row, initial, target }: { row: MergedPositionRow; initial:
             <label>每批佣金<input inputMode="decimal" value={fee} onChange={e => setFee(e.target.value)} /></label>
             <label>交易单位<select value={fractional ? "fraction" : "whole"}
               onChange={e => setFractional(e.target.value === "fraction")}>
-              <option value="whole">整股</option><option value="fraction">碎股 · 8 位</option>
+              <option value="whole">整股</option><option value="fraction">碎股</option>
             </select></label>
             <label>每档跌幅 %<input inputMode="decimal" value={drop} onChange={e => setDrop(e.target.value)} /></label>
             <button type="button" className="btn sim-fill" disabled={!first || gap === null || gap >= 100n * ONE}
@@ -551,7 +580,7 @@ function BatchPanel({ row, initial, target }: { row: MergedPositionRow; initial:
               <td><strong>#{i + 1}</strong></td><td>{fields(prices, setPrices, i, "买入价")}</td>
               {mode !== "shares" && <td>{strategy === "custom" && fields(custom, setCustom, i, "权重")}
                 {total > 0n && <span>{percent(o.weight * 100n * ONE / total)}</span>}</td>}
-              <td>{mode === "shares" ? fields(shares, setShares, i, "股数") : rows ? formatDecimal(rows[i]!.shares) : "—"}</td>
+              <td>{mode === "shares" ? fields(shares, setShares, i, "股数") : rows ? num2(rows[i]!.shares) : "—"}</td>
               <td>{rows ? money(rows[i]!.outlay) : "—"}</td>
             </tr>)}</tbody>
           </table></div>
@@ -566,7 +595,7 @@ function BatchPanel({ row, initial, target }: { row: MergedPositionRow; initial:
             <div className="bento-kpi-row" aria-live="polite">
               <div className="bento-hero">
                 <span>全部买入</span>
-                <strong>{formatDecimal(result.added)} 股</strong>
+                <strong>{num2(result.added)} 股</strong>
                 <em>成交均价 {money(result.average)}</em>
               </div>
               <div className="bento-kpi">
@@ -595,13 +624,13 @@ function BatchPanel({ row, initial, target }: { row: MergedPositionRow; initial:
                   <table className="tight-table">
                     <thead><tr><th>进度</th><th>累计投入</th><th>剩余</th><th>累计股数</th><th>单价</th></tr></thead>
                     <tbody>
-                      <tr><td className="muted">未成交</td><td>$0</td><td>{money(result.budget)}</td><td>{row.openQty}</td><td>{money(result.before)}</td></tr>
+                      <tr><td className="muted">未成交</td><td>$0.00</td><td>{money(result.budget)}</td><td>{num2(quantity)}</td><td>{money(result.before)}</td></tr>
                       {rows.map((r, i) => (
                         <tr key={i} className={r === last ? "sim-current" : ""}>
                           <td>{r === last ? <span className="bento-cur-pill">全部</span> : `前 ${i + 1} 批`}</td>
                           <td>{money(r.spent)}</td>
                           <td>{money(result.budget - r.spent)}</td>
-                          <td>{formatDecimal(r.quantity)}</td>
+                          <td>{num2(r.quantity)}</td>
                           <td><strong>{money(r.unit)}</strong></td>
                         </tr>
                       ))}
@@ -631,7 +660,7 @@ function BatchPanel({ row, initial, target }: { row: MergedPositionRow; initial:
 const SIM_MODES: readonly { readonly id: SimMode; readonly tabId: string; readonly label: string }[] = [
   { id: "single", tabId: "sim-tab-single", label: "单次加仓" },
   { id: "batch", tabId: "sim-tab-batch", label: "分批加仓" },
-  { id: "zeroCost", tabId: "sim-tab-zero", label: "零成本保留" },
+  { id: "zeroCost", tabId: "sim-tab-zero", label: "目标成本保留" },
 ];
 
 function SimulationBody({ row, mode, onChangeMode }: {
@@ -643,12 +672,12 @@ function SimulationBody({ row, mode, onChangeMode }: {
   const quantity = parseDecimal(row.openQty);
   const dilutedCost = parseDecimal(row.dilutedTotalCost);
   const unit = parseOptional(row.dilutedUnitCost) ?? (quantity > 0n ? divDecimal(dilutedCost, quantity) : 0n);
-  const [price, setPrice] = useState(mark > 0n ? formatDecimal(mark) : "");
+  const [price, setPrice] = useState(mark > 0n ? fixed2(mark) : "");
   const [target, setTarget] = useState(() => {
     if (mark <= 0n || mark >= unit) return "";
     const mid = (mark + unit) / 2n;
     const rounded = ((mid + 500000n) / 1000000n) * 1000000n;
-    return rounded > mark && rounded < unit ? formatDecimal(rounded, 2) : formatDecimal(mid);
+    return rounded > mark && rounded < unit ? fixed2(rounded) : "";
   });
   const [batchMounted, setBatchMounted] = useState(mode === "batch");
 
@@ -676,7 +705,7 @@ function SimulationBody({ row, mode, onChangeMode }: {
     <>
       <div className="bento-mode-row">
         <div className="bento-chips">
-          <span>持仓 <b>{row.openQty} 股</b></span>
+          <span>持仓 <b>{num2(quantity)} 股</b></span>
           <span>现价 <b>{mark > 0n ? money(mark) : "--"}</b></span>
           <span>摊薄成本 D <b>{money(dilutedCost)}</b></span>
           <span>摊薄单价 <b className="bento-accent">{money(unit)}</b></span>
@@ -708,7 +737,7 @@ function SimulationBody({ row, mode, onChangeMode }: {
         </div>
       )}
       <div role="tabpanel" aria-labelledby="sim-tab-zero" hidden={mode !== "zeroCost"}>
-        <ZeroCostPanel row={row} />
+        <TargetCostPanel row={row} />
       </div>
     </>
   );

@@ -26,7 +26,7 @@ export function formatQty(raw: string | null | undefined): string {
   if (raw === null || raw === undefined || raw === "") return "--";
   const num = Number(raw);
   if (!Number.isFinite(num)) return raw;
-  return num.toLocaleString("en-US", { maximumFractionDigits: 4 });
+  return num.toLocaleString("en-US", { maximumFractionDigits: 2 });
 }
 
 export function pnlClassName(raw: string | null | undefined): string {
