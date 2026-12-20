@@ -103,6 +103,7 @@ interface Statement {
   positions: Attributes[];
   trades: Attributes[];
   cash: Attributes[];
+  actions: Attributes[];
 }
 
 // Validate the entire document before filtering by currency, level or asset type.
@@ -122,7 +123,7 @@ function readStatements(xml: string, allowed?: readonly string[]) {
     }
     if (name === "FlexStatement") {
       if (current) invalid();
-      current = { hasAnalysis: false, attrs: attributes, positions: [], trades: [], cash: [] };
+      current = { hasAnalysis: false, attrs: attributes, positions: [], trades: [], cash: [], actions: [] };
       statements.push(current);
     }
     const id = attributes.accountId?.trim();
@@ -134,6 +135,7 @@ function readStatements(xml: string, allowed?: readonly string[]) {
     if (current && (name === "OpenPositions" || name === "Trades" || name === "CashTransactions")) {
       current.hasAnalysis = true;
     }
+    if (name === "CorporateAction" && current) current.actions.push(attributes);
     if (name === "OpenPosition" || name === "Trade" || name === "CashTransaction") {
       if (!current) return invalid();
       current.hasAnalysis = true;
@@ -197,6 +199,28 @@ export function parseFlexXml(xmlInput: string | Buffer, allowed?: readonly strin
     const stmtTo = parseIsoDate(stmtAttrs.toDate, "toDate", false);
     if (stmtFrom) fromDates.push(stmtFrom);
     if (stmtTo) toDates.push(stmtTo);
+
+    // 公司行动（拆股、并购、退市等）会改变数量或成本基础，本工具不改公式，只提示人工复核。
+    const seenActions = new Set<string>();
+    for (const attrs of statement.actions) {
+      const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();
+      if (level && level !== "SUMMARY") continue;
+      const type = (attrs.type ?? "").trim().slice(0, 16) || "未知类型";
+      const date = (attrs.reportDate ?? "").trim().slice(0, 16) || "未知日期";
+      const txId = (attrs.transactionID ?? "").trim();
+      if (txId) {
+        if (seenActions.has(txId)) continue;
+        seenActions.add(txId);
+      }
+      warnings.push({
+        accountId: (attrs.accountId ?? "").trim() || accountId,
+        section: "CorporateActions",
+        reason: `公司行动 ${type}（${date}），请人工复核数量与摊薄成本`,
+        symbol: (attrs.symbol ?? "").trim() || null,
+        currency: (attrs.currency ?? "").trim().toUpperCase() || null,
+        rawId: (attrs.transactionID ?? "").trim() || (attrs.conid ?? "").trim() || null,
+      });
+    }
 
     for (const attrs of statement.positions) {
       const level = (attrs.levelOfDetail ?? "").trim().toUpperCase();

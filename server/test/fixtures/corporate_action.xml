@@ -1,0 +1,12 @@
+<FlexQueryResponse queryName="fictional" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U0000001" fromDate="20250101" toDate="20250102">
+      <OpenPositions/>
+      <Trades/>
+      <CashTransactions/>
+      <CorporateActions>
+        <CorporateAction accountId="U0000001" currency="USD" symbol="AAA" conid="1" transactionID="ca1" type="FS" reportDate="20250102" quantity="100"/>
+      </CorporateActions>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>

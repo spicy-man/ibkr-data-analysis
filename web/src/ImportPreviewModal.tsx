@@ -63,6 +63,7 @@ function PreviewBody({ item, remaining }: { item: PendingImportPreview; remainin
   const p = item.preview;
   const dayMap = new Map(p.calendar.map((d) => [d.date, d]));
   const hasChanges = p.trades.changed + p.cashTransactions.changed > 0;
+  const parseWarningCount = p.warnings.filter(w => w.section !== "CorporateActions").length;
   const nothingNew = p.trades.new + p.cashTransactions.new === 0 && !hasChanges;
 
   return (
@@ -75,6 +76,10 @@ function PreviewBody({ item, remaining }: { item: PendingImportPreview; remainin
 
         {p.warnings.filter(w => w.section === "FlexStatement").map(w =>
           <div role="alert" className="banner banner-info" key={w.accountId}>{w.reason} · {w.accountId}</div>)}
+        {p.warnings.filter(w => w.section === "CorporateActions").map((w, i) =>
+          <div role="alert" className="banner banner-info" key={`${w.rawId}-${i}`}>
+            {w.symbol ?? "--"} · {w.reason} · {w.accountId}
+          </div>)}
         {p.alreadyImported && <div className="banner banner-info">这份报文（SHA-256 相同）已经导入过，确认也不会产生变化。</div>}
         {nothingNew && !p.alreadyImported && <div className="banner banner-info">没有新增数据，内容与本地一致。</div>}
 
@@ -126,7 +131,7 @@ function PreviewBody({ item, remaining }: { item: PendingImportPreview; remainin
           </div>
         )}
 
-        {p.warnings.length > 0 && <div className="muted">解析告警 {p.warnings.length} 条（已隔离，未混算）</div>}
+        {parseWarningCount > 0 && <div className="muted">解析告警 {parseWarningCount} 条（已隔离，未混算）</div>}
 
         <div className="modal-actions">
           <button className="btn" onClick={() => void dashboardStore.skipPreview()}>取消 / 跳过</button>
