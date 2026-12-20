@@ -50,7 +50,8 @@ try {
             tradesSkipped: summary.tradesSkipped,
             cashTxInserted: summary.cashTxInserted,
             cashTxSkipped: summary.cashTxSkipped,
-            warnings: summary.warnings.length,
+            warnings: summary.warnings.filter(w => w.section !== "CorporateActions").length,
+            corporateActions: summary.warnings.filter(w => w.section === "CorporateActions").length,
           }),
         );
       }
